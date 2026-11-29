@@ -3374,6 +3374,14 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
 
   function mount(container, opts) {
     opts = opts || {};
+    // ---------- Sonderfiguren (wie in Snake, über den Spielernamen) ----------
+    const CHARS = {
+      fox:  { names: ['jens', 'jensi'], w: 26, h: 24, items: ['🧀', '🍇', '🥚', '🍄', '🫐', '🌰'] },
+      bike: { names: ['chris'],         w: 28, h: 31, items: ['🔧', '🔩', '🛞', '⚙️', '🪛', '🔦', '🧰'] }
+    };
+    const playerKey = String(opts.playerName || '').trim().toLowerCase();
+    const charId = Object.keys(CHARS).find(k => CHARS[k].names.includes(playerKey)) || null;
+    const CH = charId ? CHARS[charId] : null;
     const canvas = document.createElement('canvas');
     canvas.style.cssText =
       'display:block;width:100%;height:100%;touch-action:none;' +
@@ -3408,55 +3416,103 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
 
     // ---------- Spielzustand ----------
     let state = 'menu';   // 'menu' | 'play' | 'over'
-    let p, plats, enemies, gems, particles, speed, camX, genX, lastY;
-    let gemCount, stompCount, score, overT, held = false, jumpBuffer = 0, time = 0;
+    let p, plats, blocks, flyers, enemies, coins, pops, particles, speed, camX, genX, lastY;
+    let coinCount, stompCount, score, overT, held = false, jumpBuffer = 0, time = 0;
+
+    const BLOCK = 22;          // Kantenlänge eines Blocks
+    const BLOCK_RISE = 72;     // Abstand Blockoberkante über dem Boden
 
     function reset() {
-      plats = []; enemies = []; gems = []; particles = [];
-      p = { x: 40, y: GROUND_Y - 38, w: 16, h: 38, vy: 0, onGround: true, coyote: 0, jumping: false, squash: 0 };
-      speed = START_SPEED; camX = 0; gemCount = 0; stompCount = 0; score = 0; jumpBuffer = 0;
+      plats = []; blocks = []; flyers = []; enemies = []; coins = []; pops = []; particles = [];
+      const pw = CH ? CH.w : 16, phh = CH ? CH.h : 38;
+      p = { x: 40, y: GROUND_Y - phh, w: pw, h: phh, vy: 0, onGround: true, coyote: 0, jumping: false, squash: 0, ride: null };
+      speed = START_SPEED; camX = 0; coinCount = 0; stompCount = 0; score = 0; jumpBuffer = 0;
       plats.push({ x: -200, y: GROUND_Y, w: 800, h: 1000, ground: true });   // sicherer Start
+      // gleich am Anfang ein paar Blöcke zum Ausprobieren
+      addBlockRow(260, GROUND_Y - BLOCK_RISE, ['brick', 'coin', 'brick', 'multi']);
       genX = 600; lastY = GROUND_Y;
       generate();
     }
 
+    function addBlockRow(x, y, types) {
+      types.forEach((t, i) => blocks.push({
+        x: x + i * BLOCK, y, w: BLOCK, h: BLOCK,
+        type: t === 'brick' ? 'brick' : 'coin',
+        coins: t === 'multi' ? 5 : (t === 'coin' ? 1 : 0),
+        bump: 0
+      }));
+    }
+    function coinLine(x, y, n, gap) { for (let i = 0; i < n; i++) coins.push({ x: x + i * (gap || 18), y, taken: false }); }
+
     // ---------- Level-Generator (endlos) ----------
     function generate() {
-      while (genX < camX + viewW + 300) {
+      while (genX < camX + viewW + 400) {
         const diff = Math.min(1, (speed - START_SPEED) / (MAX_SPEED - START_SPEED));
         const prevY = lastY;
-        let y = prevY + pick([-30, 0, 0, 0, 30]);
-        y = Math.max(GROUND_Y - 60, Math.min(GROUND_Y + 30, y));
+        let y, gap;
 
-        const maxGap = speed * 0.48;
-        let gap = rand(40, 40 + (maxGap - 40) * (0.35 + 0.65 * diff));
-        if (y < prevY) gap *= 0.75;            // Stufe nach oben -> Lücke kleiner
-
-        // Edelsteine im Bogen über größeren Lücken
-        if (gap > 60) {
-          for (let i = 1; i <= 3; i++) {
-            const t = i / 4;
-            gems.push({ x: genX + gap * t, y: Math.min(prevY, y) - 38 - Math.sin(t * Math.PI) * 30, taken: false });
+        if (Math.random() < 0.22 + 0.1 * diff) {
+          // Breite Schlucht – nur mit Hilfe der Flatterlinge zu schaffen
+          y = prevY;
+          gap = rand(190, 240 + 60 * diff);
+          const n = gap > 225 ? 2 : 1;
+          for (let i = 1; i <= n; i++) {
+            const fx = genX + gap * i / (n + 1) - 15;
+            const base = prevY - rand(30, 52);
+            flyers.push({ x: fx, y: base, base, w: 30, h: 10, amp: rand(16, 28), sp: rand(1.8, 2.6),
+                          ph: Math.random() * 6, dx: 0, prevY: base, prevX: fx });
+            coinLine(fx + 4, base - 34, 2, 16);
+          }
+        } else {
+          // normale Lücke oder Stufe
+          y = prevY + pick([-30, 0, 0, 0, 30]);
+          y = Math.max(GROUND_Y - 60, Math.min(GROUND_Y + 30, y));
+          const maxGap = speed * 0.48;
+          gap = rand(40, 40 + (maxGap - 40) * (0.35 + 0.65 * diff));
+          if (y < prevY) gap *= 0.75;
+          if (gap > 60) {
+            for (let i = 1; i <= 3; i++) {
+              const t = i / 4;
+              coins.push({ x: genX + gap * t, y: Math.min(prevY, y) - 38 - Math.sin(t * Math.PI) * 30, taken: false });
+            }
           }
         }
 
         const gx = genX + gap;
-        const w = rand(160, 420 - 120 * diff);
-        plats.push({ x: gx, y: y, w: w, h: 1000, ground: true });
+        const w = rand(180, 440 - 120 * diff);
+        plats.push({ x: gx, y, w, h: 1000, ground: true });
 
-        // Gegner
-        if (w > 220 && Math.random() < 0.3 + 0.45 * diff) {
-          enemies.push({ x: gx + rand(110, w - 40), y: y - 18, w: 22, h: 18, vx: -30,
-                         min: gx + 4, max: gx + w - 26, dead: 0, t: Math.random() * 6 });
+        // Blockreihe zum Draufspringen und Münzen-Rausklopfen
+        let blockFrom = -1, blockTo = -1;
+        if (w > 200 && Math.random() < 0.6) {
+          const n = 1 + Math.floor(Math.random() * 4);
+          const bx = gx + rand(70, Math.max(80, w - 60 - n * BLOCK));
+          const types = [];
+          for (let i = 0; i < n; i++) types.push(Math.random() < 0.45 ? 'coin' : 'brick');
+          if (!types.includes('coin')) types[Math.floor(Math.random() * n)] = 'coin';
+          if (Math.random() < 0.2) types[types.indexOf('coin')] = 'multi';
+          addBlockRow(bx, y - BLOCK_RISE, types);
+          blockFrom = bx; blockTo = bx + n * BLOCK;
+          if (Math.random() < 0.5) coinLine(bx + 2, y - BLOCK_RISE - 22, n, BLOCK);   // Münzen oben auf den Blöcken
         }
 
-        // Schwebende Plattform mit Edelsteinen
-        if (Math.random() < 0.45) {
+        // Gegner (nicht direkt unter den Blöcken)
+        if (w > 230 && Math.random() < 0.3 + 0.45 * diff) {
+          let ex = gx + rand(120, w - 40);
+          if (ex > blockFrom - 30 && ex < blockTo + 30) ex = Math.min(gx + w - 40, blockTo + 60);
+          enemies.push({ x: ex, y: y - 18, w: 22, h: 18, vx: -30, min: gx + 4, max: gx + w - 26, dead: 0, t: Math.random() * 6 });
+        }
+
+        // Münzreihe am Boden
+        if (Math.random() < 0.35) coinLine(gx + rand(30, 80), y - 16, 4);
+
+        // Schwebende Plattform mit Münzen
+        if (blockFrom < 0 && Math.random() < 0.35) {
           const fw = rand(60, 110);
           const fx = gx + rand(20, Math.max(30, w - fw - 20));
           const fy = y - rand(70, 85);
           plats.push({ x: fx, y: fy, w: fw, h: 12, ground: false });
-          for (let i = 1; i <= 3; i++) gems.push({ x: fx + fw * i / 4, y: fy - 16, taken: false });
+          coinLine(fx + fw / 4, fy - 16, 3, fw / 4);
         }
 
         genX = gx + w;
@@ -3512,48 +3568,100 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
     }
 
     // ---------- Update ----------
+    function hitBlock(b) {
+      b.bump = 1;
+      // Gegner, die auf dem Block stehen, werden weggeschubst
+      for (const e of enemies) {
+        if (!e.dead && e.x + e.w > b.x && e.x < b.x + b.w && Math.abs(e.y + e.h - b.y) < 3) { e.dead = 0.001; stompCount++; }
+      }
+      if (b.type === 'coin' && b.coins > 0) {
+        b.coins--; coinCount++;
+        pops.push({ x: b.x + b.w / 2, y: b.y - 8, vy: -260, t: 0 });
+        if (b.coins === 0) b.type = 'used';
+      } else {
+        burst(b.x + b.w / 2, b.y + b.h, '#c9a27a', 4, 60);
+      }
+    }
+
     function update(dt) {
-      // Partikel laufen immer weiter
       for (const q of particles) { q.vy += 900 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; }
       particles = particles.filter(q => q.life > 0);
+      for (const c of pops) { c.t += dt; c.vy += 900 * dt; c.y += c.vy * dt; }
+      pops = pops.filter(c => c.t < 0.55);
+      for (const b of blocks) if (b.bump > 0) b.bump = Math.max(0, b.bump - dt * 6);
 
       if (state === 'over') { overT += dt; return; }
       if (state !== 'play') return;
 
       speed = Math.min(MAX_SPEED, speed + dt * 4);
+      if (charId === 'bike') {
+        wheelRot += speed * dt / 6;
+        if (p.onGround && Math.random() < dt * 14) particles.push({ x: p.x + 2, y: p.y + p.h - 3, vx: rand(-90, -30), vy: rand(-140, -60), life: 0.45, max: 0.45, color: Math.random() < 0.5 ? '#6b4a2a' : '#4a311a', size: rand(1.5, 3) });
+      }
       if (jumpBuffer > 0) jumpBuffer -= dt;
       if (p.coyote > 0) p.coyote -= dt;
       if (p.squash > 0) p.squash = Math.max(0, p.squash - dt * 5);
 
+      // Flatterlinge bewegen (schweben auf und ab)
+      for (const f of flyers) {
+        f.prevY = f.y; f.prevX = f.x;
+        f.y = f.base + Math.sin(time * f.sp + f.ph) * f.amp;
+      }
+      // Mitfahren
+      if (p.ride && p.onGround) { p.y += p.ride.y - p.ride.prevY; p.x += p.ride.x - p.ride.prevX; }
+
       // Springen
       if (jumpBuffer > 0 && (p.onGround || p.coyote > 0)) {
         p.vy = held ? -JUMP_V : -CUT_V;
-        p.onGround = false; p.coyote = 0; jumpBuffer = 0; p.jumping = held;
+        p.onGround = false; p.coyote = 0; jumpBuffer = 0; p.jumping = held; p.ride = null;
         burst(p.x + p.w / 2, p.y + p.h, '#e8d7ff', 5, 70);
       }
 
-      // Horizontal (läuft automatisch)
+      // Horizontal (läuft automatisch), Wände: Bodenstufen und Blöcke
       const oldX = p.x;
       p.x += speed * dt;
       for (const g of plats) {
         if (!g.ground) continue;
-        if (p.x + p.w > g.x && oldX + p.w <= g.x + 1 && p.y + p.h > g.y + 2 && p.y < g.y + g.h) {
-          p.x = g.x - p.w;    // gegen Wand gelaufen
-        }
+        if (p.x + p.w > g.x && oldX + p.w <= g.x + 1 && p.y + p.h > g.y + 2 && p.y < g.y + g.h) p.x = g.x - p.w;
+      }
+      for (const b of blocks) {
+        if (p.x + p.w > b.x && oldX + p.w <= b.x + 1 && p.y + p.h > b.y + 3 && p.y < b.y + b.h - 3) p.x = b.x - p.w;
       }
 
       // Vertikal
-      const oldBottom = p.y + p.h;
+      const oldTop = p.y, oldBottom = p.y + p.h;
       const wasGround = p.onGround;
       p.vy += GRAV * dt;
       p.y += p.vy * dt;
-      p.onGround = false;
-      for (const pl of plats) {
-        if (p.vy >= 0 && oldBottom <= pl.y + 0.5 && p.y + p.h >= pl.y &&
-            p.x + p.w > pl.x + 2 && p.x < pl.x + pl.w - 2) {
-          p.y = pl.y - p.h; p.vy = 0; p.onGround = true; p.jumping = false;
-          if (!wasGround) { p.squash = 1; burst(p.x + p.w / 2, pl.y, '#e8d7ff', 4, 50); }
+      p.onGround = false; p.ride = null;
+
+      // Kopf stößt von unten an einen Block
+      if (p.vy < 0) {
+        let hit = null, best = 1e9;
+        for (const b of blocks) {
+          const bottom = b.y + b.h;
+          if (oldTop >= bottom - 0.5 && p.y < bottom && p.x + p.w > b.x + 1 && p.x < b.x + b.w - 1) {
+            const c = Math.abs((p.x + p.w / 2) - (b.x + b.w / 2));
+            if (c < best) { best = c; hit = b; }
+          }
         }
+        if (hit) { p.y = hit.y + hit.h; p.vy = 60; p.jumping = false; hitBlock(hit); }
+      }
+
+      // Landen auf Boden, Plattformen und Blöcken
+      if (p.vy >= 0) {
+        for (const pl of plats.concat(blocks)) {
+          if (oldBottom <= pl.y + 0.5 && p.y + p.h >= pl.y && p.x + p.w > pl.x + 2 && p.x < pl.x + pl.w - 2) {
+            p.y = pl.y - p.h; p.vy = 0; p.onGround = true; p.jumping = false;
+          }
+        }
+        // auf einem Flatterling landen
+        for (const f of flyers) {
+          if (oldBottom <= f.prevY + 3 && p.y + p.h >= f.y && p.x + p.w > f.x && p.x < f.x + f.w) {
+            p.y = f.y - p.h; p.vy = 0; p.onGround = true; p.jumping = false; p.ride = f;
+          }
+        }
+        if (p.onGround && !wasGround) { p.squash = 1; burst(p.x + p.w / 2, p.y + p.h, '#e8d7ff', 4, 50); }
       }
       if (wasGround && !p.onGround && p.vy >= 0) p.coyote = COYOTE;
 
@@ -3574,21 +3682,23 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
         }
       }
 
-      // Edelsteine
-      for (const g of gems) {
-        if (g.taken) continue;
-        const dx = (p.x + p.w / 2) - g.x, dy = (p.y + p.h / 2) - g.y;
-        if (dx * dx + dy * dy < 18 * 18) { g.taken = true; gemCount++; burst(g.x, g.y, '#ffd84a', 8, 120); }
+      // Münzen einsammeln
+      for (const c of coins) {
+        if (c.taken) continue;
+        const dx = (p.x + p.w / 2) - c.x, dy = (p.y + p.h / 2) - c.y;
+        if (Math.abs(dx) < 13 && Math.abs(dy) < 24) { c.taken = true; coinCount++; burst(c.x, c.y, '#ffd84a', 6, 100); }
       }
 
       // Kamera, Punkte, Aufräumen
       camX = p.x - 90;
-      score = Math.floor(p.x / 30) + gemCount * 5 + stompCount * 10;
+      score = Math.floor(p.x / 30) + coinCount * 5 + stompCount * 10;
       generate();
       const cut = camX - 250;
       plats = plats.filter(o => o.x + o.w > cut);
+      blocks = blocks.filter(o => o.x + o.w > cut);
+      flyers = flyers.filter(o => o.x + o.w > cut);
       enemies = enemies.filter(o => o.x > cut && o.dead < 0.4);
-      gems = gems.filter(o => o.x > cut && !o.taken);
+      coins = coins.filter(o => o.x > cut && !o.taken);
 
       if (p.y > VIEW_H + 120) die();
     }
@@ -3652,16 +3762,194 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
       }
     }
 
-    function drawGem(g) {
-      const bob = Math.sin(time * 4 + g.x * 0.05) * 2;
-      ctx.save(); ctx.translate(g.x, g.y + bob);
-      ctx.fillStyle = '#ffd84a';
-      ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(6, 0); ctx.lineTo(0, 7); ctx.lineTo(-6, 0); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#fff6c2';
-      ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(3, -1); ctx.lineTo(-2, 0); ctx.closePath(); ctx.fill();
+    // Sammelobjekt: Münze oder – bei Sonderfiguren – das passende Thema aus Snake
+    function drawItem(x, y, phase, seed) {
+      if (!CH) { drawCoin(x, y, phase); return; }
+      const ch = CH.items[Math.abs(Math.floor(seed || 0)) % CH.items.length];
+      ctx.save(); ctx.translate(x, y);
+      ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.beginPath(); ctx.arc(0, 0, 8.5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = '12px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000';
+      ctx.fillText(ch, 0, 1);
       ctx.restore();
     }
 
+    // Jens als Fuchs: rennt auf vier Pfoten, buschiger Schwanz mit weißer Spitze
+    function drawFox() {
+      const running = p.onGround && state === 'play';
+      const ph = time * 18;
+      const air = !p.onGround;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      // Beine: [Hüfte x, Phase]
+      const legs = [[-8, 0, true], [7, Math.PI, true], [-6, Math.PI * 0.8, false], [9, Math.PI * 1.8, false]];
+      function leg(hx, phase, back) {
+        let a;
+        if (running) a = Math.sin(ph + phase) * 0.75;
+        else if (air) a = hx < 0 ? -0.9 : 0.9;     // im Sprung gestreckt
+        else a = 0;
+        const len = 9;
+        ctx.strokeStyle = back ? '#2a190c' : '#3b2412'; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(hx, -9); ctx.lineTo(hx + Math.sin(a) * len, -9 + Math.cos(a) * len); ctx.stroke();
+      }
+      legs.filter(l => l[2]).forEach(l => leg(l[0], l[1], true));
+      // Schwanz (buschig, wippt)
+      const wag = Math.sin(time * 9) * 2.5 + (air ? -3 : 0);
+      ctx.fillStyle = '#d9641e';
+      ctx.beginPath();
+      ctx.moveTo(-10, -13);
+      ctx.quadraticCurveTo(-20, -22 + wag, -29, -17 + wag);
+      ctx.quadraticCurveTo(-22, -9 + wag * 0.5, -10, -9);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e9792c';
+      ctx.beginPath(); ctx.ellipse(-19, -15 + wag * 0.7, 6, 3.5, -0.35, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fbf3e6';
+      ctx.beginPath(); ctx.ellipse(-27, -17 + wag, 3.6, 2.8, -0.3, 0, Math.PI * 2); ctx.fill();
+      // Körper
+      ctx.fillStyle = '#e2711d';
+      ctx.beginPath(); ctx.ellipse(0, -13, 12, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f8efe0';
+      ctx.beginPath(); ctx.ellipse(2, -9.5, 7, 2.8, 0, 0, Math.PI * 2); ctx.fill();
+      legs.filter(l => !l[2]).forEach(l => leg(l[0], l[1], false));
+      // Kopf (spitze Schnauze)
+      ctx.fillStyle = '#e2711d';
+      ctx.beginPath(); ctx.moveTo(6, -16); ctx.lineTo(13, -22); ctx.lineTo(21, -15); ctx.lineTo(13, -10); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#f8efe0';
+      ctx.beginPath(); ctx.moveTo(12, -12); ctx.lineTo(21, -15); ctx.lineTo(13, -10); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(21, -15, 1.4, 0, Math.PI * 2); ctx.fill();   // Nase
+      // Ohren
+      ctx.fillStyle = '#e2711d';
+      ctx.beginPath(); ctx.moveTo(8, -18); ctx.lineTo(9, -26); ctx.lineTo(12.5, -20); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#c95f14';
+      ctx.beginPath(); ctx.moveTo(11.5, -19.5); ctx.lineTo(14, -27); ctx.lineTo(15.5, -19); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#3b2412';
+      ctx.beginPath(); ctx.moveTo(9.3, -19); ctx.lineTo(9.8, -23.5); ctx.lineTo(11.3, -19.8); ctx.closePath(); ctx.fill();
+      // Auge
+      ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(14, -17, 1.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(14.4, -17.4, 0.4, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Chris als Mountainbiker: drehende Räder, tretende Beine, roter Helm
+    let wheelRot = 0;
+    function drawBiker() {
+      const S = 34;                              // Maßstab wie in Snake
+      const X = v => v * S, Y = v => (v - 0.37) * S;   // Snake-Koordinaten -> Spielkoordinaten (Boden = 0)
+      const L = (pts, color, w) => {
+        ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath();
+        pts.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); ctx.stroke();
+      };
+      const O = (x, y, r, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(X(x), Y(y), r * S, 0, Math.PI * 2); ctx.fill(); };
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      const pedal = state === 'play' ? time * 11 : 0;
+      // Räder mit Speichen
+      [-.27, .27].forEach(cx => {
+        ctx.strokeStyle = '#111'; ctx.lineWidth = S * .07; ctx.setLineDash([S * .04, S * .03]);
+        ctx.beginPath(); ctx.arc(X(cx), Y(.2), .17 * S, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = '#6d6d6d'; ctx.lineWidth = S * .02; ctx.beginPath(); ctx.arc(X(cx), Y(.2), .12 * S, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#9a9a9a'; ctx.lineWidth = 0.7;
+        for (let i = 0; i < 3; i++) {
+          const a = wheelRot + i * Math.PI / 3;
+          ctx.beginPath(); ctx.moveTo(X(cx) - Math.cos(a) * .12 * S, Y(.2) - Math.sin(a) * .12 * S);
+          ctx.lineTo(X(cx) + Math.cos(a) * .12 * S, Y(.2) + Math.sin(a) * .12 * S); ctx.stroke();
+        }
+        O(cx, .2, .03, '#bbb');
+      });
+      // Tretlager und Beine (hinteres Bein zuerst)
+      const bb = [-.05, .2], hip = [-.09, -.08];
+      function legAt(phase, color) {
+        const fx = bb[0] + Math.cos(pedal + phase) * .08, fy = bb[1] + Math.sin(pedal + phase) * .08;
+        const kx = (hip[0] + fx) / 2 + .08, ky = (hip[1] + fy) / 2 - .02;
+        L([hip, [kx, ky], [fx, fy]], color, S * .09);
+        L([[fx - .04, fy + .01], [fx + .04, fy + .01]], '#111', S * .06);
+      }
+      legAt(Math.PI, '#25272b');
+      // schwarzer Rahmen mit Federgabel
+      L([[-.27, .2], [-.05, .2], [.17, -.02], [-.1, -.02], [-.05, .2]], '#111', S * .065);
+      L([[-.1, -.02], [-.27, .2]], '#111', S * .065);
+      L([[.17, -.02], [.27, .2]], '#2b2b2b', S * .075);
+      L([[.17, -.02], [.15, -.12]], '#111', S * .06);
+      L([[.09, -.14], [.21, -.12]], '#111', S * .05);
+      L([[-.14, -.05], [-.04, -.05]], '#111', S * .06);     // Sattel
+      legAt(0, '#33363b');
+      // Oberkörper im braunen Longsleeve, Arm zum Lenker
+      L([[-.09, -.1], [.05, -.31]], '#7a4b28', S * .14);
+      L([[.04, -.28], [.12, -.18], [.18, -.13]], '#7a4b28', S * .065);
+      O(.19, -.13, .028, '#f0c8a0');
+      // Kopf mit Helm
+      O(.11, -.38, .085, '#f0c8a0');
+      ctx.fillStyle = '#d7263d'; ctx.beginPath(); ctx.arc(X(.1), Y(-.4), .11 * S, Math.PI * 1.02, Math.PI * 2.02); ctx.fill();
+      L([[.17, -.41], [.26, -.38]], '#7a1020', S * .04);
+      ctx.fillStyle = '#fff'; ctx.fillRect(X(.04), Y(-.47), .09 * S, .025 * S);
+      O(.15, -.37, .014, '#111');
+    }
+
+    function drawCoin(x, y, phase) {
+      const sx = Math.max(0.15, Math.abs(Math.cos(time * 4 + phase)));
+      ctx.save(); ctx.translate(x, y); ctx.scale(sx, 1);
+      ctx.fillStyle = '#c98a12'; ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd84a'; ctx.beginPath(); ctx.arc(0, 0, 5.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#e0a91f'; ctx.fillRect(-1, -3.2, 2, 6.4);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.arc(-2, -2.2, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    function drawBlock(b) {
+      const off = -Math.sin(b.bump * Math.PI) * 5;
+      const x = b.x, y = b.y + off, s = b.w;
+      if (b.type === 'coin') {
+        // Schatztruhen-Block: Bernstein mit Nieten und Münz-Prägung
+        const pulse = 0.85 + 0.15 * Math.sin(time * 5 + b.x);
+        ctx.fillStyle = '#9a5a12'; rr(x, y, s, s, 4); ctx.fill();
+        ctx.fillStyle = '#e8962a'; rr(x + 1.5, y + 1.5, s - 3, s - 4, 3); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x + 3, y + 3, s - 6, 2);
+        ctx.fillStyle = '#6b3d0c';
+        [[4, 4], [s - 4, 4], [4, s - 5], [s - 4, s - 5]].forEach(([a, c]) => { ctx.beginPath(); ctx.arc(x + a, y + c, 1.3, 0, Math.PI * 2); ctx.fill(); });
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2 - 0.5, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#c98a12'; ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2 - 0.5, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      } else if (b.type === 'used') {
+        ctx.fillStyle = '#5b4636'; rr(x, y, s, s, 4); ctx.fill();
+        ctx.fillStyle = '#7a6250'; rr(x + 1.5, y + 1.5, s - 3, s - 4, 3); ctx.fill();
+        ctx.fillStyle = '#5b4636';
+        [[4, 4], [s - 4, 4], [4, s - 5], [s - 4, s - 5]].forEach(([a, c]) => { ctx.beginPath(); ctx.arc(x + a, y + c, 1.3, 0, Math.PI * 2); ctx.fill(); });
+      } else {
+        // Steinblock mit Fugen
+        ctx.fillStyle = '#4e3a5e'; rr(x, y, s, s, 3); ctx.fill();
+        ctx.fillStyle = '#7d63a0'; rr(x + 1, y + 1, s - 2, s - 3, 2); ctx.fill();
+        ctx.fillStyle = '#4e3a5e';
+        ctx.fillRect(x + 1, y + s / 2 - 1, s - 2, 1.5);
+        ctx.fillRect(x + s / 2, y + 1, 1.5, s / 2 - 2);
+        ctx.fillRect(x + s / 4, y + s / 2, 1.5, s / 2 - 2);
+        ctx.fillRect(x + s * 3 / 4, y + s / 2, 1.5, s / 2 - 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x + 2, y + 2, s - 4, 1.5);
+      }
+    }
+
+    function drawFlyer(f) {
+      // Flatterling: rundes, flauschiges Wolkenwesen mit Flügeln – oben flach zum Draufstehen
+      const cx = f.x + f.w / 2, top = f.y;
+      const flap = Math.sin(time * 16 + f.ph);
+      ctx.save(); ctx.translate(cx, top);
+      // Flügel
+      ctx.fillStyle = '#ffd1e8';
+      ctx.save(); ctx.translate(-13, 6); ctx.rotate(-0.4 - flap * 0.5);
+      ctx.beginPath(); ctx.ellipse(-7, 0, 9, 4.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      ctx.save(); ctx.translate(13, 6); ctx.rotate(0.4 + flap * 0.5);
+      ctx.beginPath(); ctx.ellipse(7, 0, 9, 4.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      // Körper
+      ctx.fillStyle = '#8fd3ff';
+      ctx.beginPath(); ctx.ellipse(0, 9, 16, 11, 0, 0, Math.PI * 2); ctx.fill();
+      // flache, helle Oberseite (Standfläche)
+      ctx.fillStyle = '#d9f1ff'; rr(-14, 0, 28, 5, 2.5); ctx.fill();
+      // Gesicht
+      ctx.fillStyle = '#1a1030';
+      ctx.beginPath(); ctx.arc(-5, 10, 1.6, 0, Math.PI * 2); ctx.arc(5, 10, 1.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff9fbf';
+      ctx.beginPath(); ctx.arc(-9, 13, 2, 0, Math.PI * 2); ctx.arc(9, 13, 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffb14a';
+      ctx.beginPath(); ctx.moveTo(-2, 13); ctx.lineTo(2, 13); ctx.lineTo(0, 16); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
     function drawEnemy(e) {
       ctx.save();
       ctx.translate(e.x + e.w / 2, e.y + e.h);
@@ -3686,6 +3974,15 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
     }
 
     function drawPlayer() {
+      if (CH) {
+        let sx = 1, sy = 1;
+        if (p.squash > 0) { sy = 1 - p.squash * 0.15; sx = 1 + p.squash * 0.15; }
+        ctx.save(); ctx.translate(p.x + p.w / 2, p.y + p.h); ctx.scale(sx, sy);
+        if (!p.onGround) ctx.rotate(p.vy < 0 ? -0.12 : 0.08);
+        if (charId === 'fox') drawFox(); else drawBiker();
+        ctx.restore();
+        return;
+      }
       // Pip: junger Läufer mit Kapuzenpulli, Jeans, Turnschuhen und Rucksack
       const cx = p.x + p.w / 2, by = p.y + p.h;
       let sx = 1, sy = 1;
@@ -3787,9 +4084,13 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
       if (p) {
         ctx.save();
         ctx.translate(-camX, oy);
-        for (const pl of plats) if (pl.x < camX + viewW && pl.x + pl.w > camX) drawPlatform(pl);
-        for (const g of gems) if (!g.taken && g.x > camX - 10 && g.x < camX + viewW + 10) drawGem(g);
-        for (const e of enemies) if (e.x > camX - 30 && e.x < camX + viewW + 30) drawEnemy(e);
+        const vis = (x, w) => x + w > camX - 20 && x < camX + viewW + 20;
+        for (const pl of plats) if (vis(pl.x, pl.w)) drawPlatform(pl);
+        for (const c of coins) if (!c.taken && vis(c.x - 7, 14)) drawItem(c.x, c.y + Math.sin(time * 3 + c.x * 0.05) * 1.5, c.x * 0.03, c.x * 0.37 + c.y);
+        for (const c of pops) { ctx.globalAlpha = Math.max(0, 1 - c.t / 0.55); drawItem(c.x, c.y, c.t * 20, c.x * 0.37); ctx.globalAlpha = 1; }
+        for (const b of blocks) if (vis(b.x, b.w)) drawBlock(b);
+        for (const f of flyers) if (vis(f.x - 20, f.w + 40)) drawFlyer(f);
+        for (const e of enemies) if (vis(e.x, e.w)) drawEnemy(e);
         if (state !== 'over') drawPlayer();
         for (const q of particles) {
           ctx.globalAlpha = Math.max(0, q.life / q.max);
@@ -3803,17 +4104,24 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
       const top = Math.max(16, oy * 0.5 + 14);
       if (state !== 'menu') {
         text(String(score), 14, top, 20, '#fff');
-        text('◆ ' + gemCount, 14, top + 22, 13, '#ffd84a');
+        drawItem(19, top + 22, 0, 0);
+        text('× ' + coinCount, 29, top + 22, 13, '#ffd84a');
       }
       text('Best ' + best, viewW - 14, top, 13, '#e8d7ff', 'right');
+      if (viewH > viewW * 1.1) {
+        const hy = viewH - 26;
+        ctx.fillStyle = 'rgba(18,11,43,0.7)'; rr(viewW / 2 - 105, hy - 12, 210, 24, 12); ctx.fill();
+        text('📱↻  Handy drehen für beste Sicht', viewW / 2, hy, 12, '#fff', 'center');
+      }
 
       const cy = oy + VIEW_H * 0.42;
       if (state === 'menu') {
         ctx.fillStyle = 'rgba(20,10,40,0.45)'; ctx.fillRect(0, 0, viewW, viewH);
         text('AALEN LÄUFT', viewW / 2, cy - 30, 34, '#2fd4c2', 'center');
-        text('Tippen zum Starten', viewW / 2, cy + 12, 16, '#fff', 'center');
+        text(charId === 'fox' ? 'Tippen zum Starten · du bist der Fuchs!' : charId === 'bike' ? 'Tippen zum Starten · du fährst Bike!' : 'Tippen zum Starten', viewW / 2, cy + 12, 16, '#fff', 'center');
         text('Tippen = springen · Halten = höher springen', viewW / 2, cy + 36, 11, '#e8d7ff', 'center');
-        text('Auf Stachelkäfer springen, Lücken überspringen', viewW / 2, cy + 52, 11, '#e8d7ff', 'center');
+        text('Von unten gegen Blöcke springen = Münzen', viewW / 2, cy + 52, 11, '#e8d7ff', 'center');
+        text('Auf Flatterlingen über Schluchten reiten', viewW / 2, cy + 68, 11, '#e8d7ff', 'center');
       } else if (state === 'over') {
         ctx.fillStyle = 'rgba(20,10,40,' + Math.min(0.55, overT) + ')'; ctx.fillRect(0, 0, viewW, viewH);
         text('Game Over', viewW / 2, cy - 28, 30, '#ff7a3d', 'center');
@@ -3821,7 +4129,6 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
         if (overT > 0.6) text('Tippen für neues Spiel', viewW / 2, cy + 32, 13, '#e8d7ff', 'center');
       }
     }
-
     // ---------- Schleife ----------
     let last = performance.now(), raf = 0, alive = true, frozen = false;
     function frame(now) {
@@ -4393,7 +4700,7 @@ fQo8L3NjcmlwdD4KPC9ib2R5Pgo8L2h0bWw+Cg==
     // Snake hat seine eigene Ranglisten-Ansicht nach dem Spiel
     $('rank').style.display = g.frame ? 'none' : '';
     currentId = id;
-    current = g.frame ? mountSnake(stage) : g.mod().mount(stage, { onGameOver: score => onGameOver(id, score) });
+    current = g.frame ? mountSnake(stage) : g.mod().mount(stage, { onGameOver: score => onGameOver(id, score), playerName });
     if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
   }
   function stop() {
