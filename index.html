@@ -93,7 +93,7 @@
 <div class="dlg" id="lb-dlg">
   <div class="box">
     <h2 id="lb-title">🏆 Rangliste</h2>
-    <p>Pro Spieler zählt nur die beste Leistung.</p>
+    <p id="lb-rule">Pro Spieler zählt nur die beste Leistung.</p>
     <ol id="lb-list"></ol>
     <p id="lb-note" style="margin:10px 0 0;font-size:12px;opacity:.7"></p>
     <div class="row"><button class="btn-main" id="lb-close" type="button">Weiter</button></div>
@@ -4488,6 +4488,576 @@ c2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 })();
 </script>
 
+<!-- ===================== SPIEL 4: SCHACH ===================== -->
+<script>
+/* ==========================================================
+   SCHACH – gegen den Computer (3 Stufen), alle Regeln, Schachuhr
+   Chess.mount(container, { onGameOver(points), playerName }) -> { destroy(), setPaused(v) }
+   ========================================================== */
+(function () {
+  'use strict';
+  // ===================== Schach-Engine =====================
+  // Brett: 64 Felder, Index 0 = a8, 63 = h1. Weiß = Großbuchstaben, Schwarz = Kleinbuchstaben.
+  const START = 'rnbqkbnrpppppppp' + ' '.repeat(32) + 'PPPPPPPPRNBQKBNR';
+  const VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+  const MATE = 100000;
+  const colorOf = p => p ? (p === p.toUpperCase() ? 'w' : 'b') : null;
+  const other = c => c === 'w' ? 'b' : 'w';
+  const N_OFF = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
+  const K_OFF = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]];
+  const R_DIR = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const B_DIR = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+
+  function initialState() {
+    return { b: START.split('').map(x => x === ' ' ? '' : x), t: 'w', c: 'KQkq', ep: -1, hm: 0, fm: 1 };
+  }
+
+  // Wird Feld sq von Farbe "by" angegriffen?
+  function attacked(B, sq, by) {
+    const r = sq >> 3, c = sq & 7;
+    const W = by === 'w';
+    // Bauern
+    const pr = W ? r + 1 : r - 1, pawn = W ? 'P' : 'p';
+    if (pr >= 0 && pr < 8) {
+      if (c > 0 && B[pr * 8 + c - 1] === pawn) return true;
+      if (c < 7 && B[pr * 8 + c + 1] === pawn) return true;
+    }
+    const kn = W ? 'N' : 'n', kg = W ? 'K' : 'k';
+    for (const [dr, dc] of N_OFF) { const rr = r + dr, cc = c + dc; if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && B[rr * 8 + cc] === kn) return true; }
+    for (const [dr, dc] of K_OFF) { const rr = r + dr, cc = c + dc; if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && B[rr * 8 + cc] === kg) return true; }
+    const rq = W ? ['R', 'Q'] : ['r', 'q'], bq = W ? ['B', 'Q'] : ['b', 'q'];
+    for (const [dr, dc] of R_DIR) {
+      let rr = r + dr, cc = c + dc;
+      while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) { const p = B[rr * 8 + cc]; if (p) { if (rq.includes(p)) return true; break; } rr += dr; cc += dc; }
+    }
+    for (const [dr, dc] of B_DIR) {
+      let rr = r + dr, cc = c + dc;
+      while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) { const p = B[rr * 8 + cc]; if (p) { if (bq.includes(p)) return true; break; } rr += dr; cc += dc; }
+    }
+    return false;
+  }
+
+  function inCheck(st, color) {
+    const ks = st.b.indexOf(color === 'w' ? 'K' : 'k');
+    return ks >= 0 && attacked(st.b, ks, other(color));
+  }
+
+  // Pseudo-legale Züge (eigener König darf danach noch im Schach stehen – wird später gefiltert)
+  function gen(st, capturesOnly) {
+    const B = st.b, me = st.t, moves = [];
+    const pushPawn = (f, to, p, cap, lastRow) => {
+      if ((to >> 3) === lastRow) {
+        for (const pr of ['q', 'r', 'b', 'n']) moves.push({ f, to, p, cap, promo: me === 'w' ? pr.toUpperCase() : pr });
+      } else moves.push({ f, to, p, cap });
+    };
+    for (let i = 0; i < 64; i++) {
+      const p = B[i];
+      if (!p || colorOf(p) !== me) continue;
+      const r = i >> 3, c = i & 7, t = p.toLowerCase();
+      if (t === 'p') {
+        const dir = me === 'w' ? -1 : 1, startRow = me === 'w' ? 6 : 1, lastRow = me === 'w' ? 0 : 7;
+        const r1 = r + dir;
+        if (r1 < 0 || r1 > 7) continue;
+        if (!B[r1 * 8 + c]) {
+          if (!capturesOnly || r1 === lastRow) pushPawn(i, r1 * 8 + c, p, '', lastRow);
+          if (!capturesOnly && r === startRow && !B[(r + 2 * dir) * 8 + c]) moves.push({ f: i, to: (r + 2 * dir) * 8 + c, p, cap: '', dbl: true });
+        }
+        for (const dc of [-1, 1]) {
+          const c1 = c + dc; if (c1 < 0 || c1 > 7) continue;
+          const j = r1 * 8 + c1;
+          if (B[j] && colorOf(B[j]) !== me) pushPawn(i, j, p, B[j], lastRow);
+          else if (j === st.ep) moves.push({ f: i, to: j, p, cap: me === 'w' ? 'p' : 'P', ep: true });
+        }
+      } else if (t === 'n' || t === 'k') {
+        for (const [dr, dc] of (t === 'n' ? N_OFF : K_OFF)) {
+          const rr = r + dr, cc = c + dc;
+          if (rr < 0 || rr > 7 || cc < 0 || cc > 7) continue;
+          const j = rr * 8 + cc, q = B[j];
+          if (!q) { if (!capturesOnly) moves.push({ f: i, to: j, p, cap: '' }); }
+          else if (colorOf(q) !== me) moves.push({ f: i, to: j, p, cap: q });
+        }
+        if (t === 'k' && !capturesOnly) {
+          const opp = other(me);
+          if (me === 'w' && i === 60 && !attacked(B, 60, opp)) {
+            if (st.c.includes('K') && !B[61] && !B[62] && B[63] === 'R' && !attacked(B, 61, opp) && !attacked(B, 62, opp)) moves.push({ f: 60, to: 62, p, cap: '', castle: 'K' });
+            if (st.c.includes('Q') && !B[59] && !B[58] && !B[57] && B[56] === 'R' && !attacked(B, 59, opp) && !attacked(B, 58, opp)) moves.push({ f: 60, to: 58, p, cap: '', castle: 'Q' });
+          }
+          if (me === 'b' && i === 4 && !attacked(B, 4, opp)) {
+            if (st.c.includes('k') && !B[5] && !B[6] && B[7] === 'r' && !attacked(B, 5, opp) && !attacked(B, 6, opp)) moves.push({ f: 4, to: 6, p, cap: '', castle: 'k' });
+            if (st.c.includes('q') && !B[3] && !B[2] && !B[1] && B[0] === 'r' && !attacked(B, 3, opp) && !attacked(B, 2, opp)) moves.push({ f: 4, to: 2, p, cap: '', castle: 'q' });
+          }
+        }
+      } else {
+        const dirs = t === 'r' ? R_DIR : t === 'b' ? B_DIR : R_DIR.concat(B_DIR);
+        for (const [dr, dc] of dirs) {
+          let rr = r + dr, cc = c + dc;
+          while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) {
+            const j = rr * 8 + cc, q = B[j];
+            if (!q) { if (!capturesOnly) moves.push({ f: i, to: j, p, cap: '' }); }
+            else { if (colorOf(q) !== me) moves.push({ f: i, to: j, p, cap: q }); break; }
+            rr += dr; cc += dc;
+          }
+        }
+      }
+    }
+    return moves;
+  }
+
+  function makeMove(st, m) {
+    const b = st.b.slice();
+    b[m.to] = m.promo || m.p; b[m.f] = '';
+    if (m.ep) b[m.to + (st.t === 'w' ? 8 : -8)] = '';
+    if (m.castle === 'K') { b[61] = 'R'; b[63] = ''; }
+    else if (m.castle === 'Q') { b[59] = 'R'; b[56] = ''; }
+    else if (m.castle === 'k') { b[5] = 'r'; b[7] = ''; }
+    else if (m.castle === 'q') { b[3] = 'r'; b[0] = ''; }
+    let c = st.c;
+    if (m.p === 'K') c = c.replace('K', '').replace('Q', '');
+    if (m.p === 'k') c = c.replace('k', '').replace('q', '');
+    for (const sq of [m.f, m.to]) {
+      if (sq === 63) c = c.replace('K', ''); if (sq === 56) c = c.replace('Q', '');
+      if (sq === 7) c = c.replace('k', ''); if (sq === 0) c = c.replace('q', '');
+    }
+    return {
+      b, t: other(st.t), c,
+      ep: m.dbl ? (m.f + m.to) / 2 : -1,
+      hm: (m.p === 'p' || m.p === 'P' || m.cap) ? 0 : st.hm + 1,
+      fm: st.t === 'b' ? st.fm + 1 : st.fm
+    };
+  }
+
+  function legalMoves(st, capturesOnly) {
+    return gen(st, capturesOnly).filter(m => !inCheck(makeMove(st, m), st.t));
+  }
+
+  // Schlüssel für Stellungswiederholung (En-passant-Feld nur, wenn wirklich schlagbar)
+  function posKey(st) {
+    let ep = -1;
+    if (st.ep >= 0 && legalMoves(st).some(m => m.ep)) ep = st.ep;
+    return st.b.map(x => x || '.').join('') + st.t + st.c + ep;
+  }
+
+  function insufficientMaterial(B) {
+    const rest = [];
+    for (let i = 0; i < 64; i++) { const p = B[i]; if (p && p.toLowerCase() !== 'k') rest.push([p.toLowerCase(), i]); }
+    if (rest.length === 0) return true;
+    if (rest.length === 1 && (rest[0][0] === 'n' || rest[0][0] === 'b')) return true;
+    if (rest.every(([t]) => t === 'b')) {
+      const shade = i => ((i >> 3) + (i & 7)) % 2;
+      return rest.every(([, i]) => shade(i) === shade(rest[0][1]));
+    }
+    return false;
+  }
+
+  // ---------- Bewertung (aus Sicht von Weiß) ----------
+  function centr(i) { const r = i >> 3, c = i & 7; return 3.5 - Math.max(Math.abs(r - 3.5), Math.abs(c - 3.5)); }  // 0..3
+  function evaluate(st) {
+    const B = st.b;
+    let s = 0, nonPawn = 0;
+    for (let i = 0; i < 64; i++) { const p = B[i]; if (p && 'nbrqNBRQ'.includes(p)) nonPawn += VAL[p.toLowerCase()]; }
+    const endgame = nonPawn <= 2600;
+    for (let i = 0; i < 64; i++) {
+      const p = B[i]; if (!p) continue;
+      const w = p === p.toUpperCase(), t = p.toLowerCase(), r = i >> 3, c = i & 7;
+      const rank = w ? 7 - r : r;   // 0 = eigene Grundreihe
+      let v = VAL[t];
+      if (t === 'p') { v += rank * (endgame ? 14 : 7); if ((c === 3 || c === 4) && rank >= 2 && rank <= 4) v += 15; }
+      else if (t === 'n') v += centr(i) * 10 - 15;
+      else if (t === 'b') v += centr(i) * 6;
+      else if (t === 'r') { if (rank === 6) v += 20; }
+      else if (t === 'q') v += centr(i) * 3;
+      else if (t === 'k') v += endgame ? centr(i) * 12 : (rank === 0 ? 15 : -10 * rank) - centr(i) * 6;
+      s += w ? v : -v;
+    }
+    return s;
+  }
+
+  function orderMoves(moves) {
+    const score = m => (m.cap ? 10 * VAL[m.cap.toLowerCase()] - VAL[m.p.toLowerCase()] / 10 + 1000 : 0) + (m.promo ? 800 : 0) + (m.castle ? 50 : 0);
+    return moves.sort((a, b) => score(b) - score(a));
+  }
+
+  function quiesce(st, alpha, beta, qd) {
+    const stand = (st.t === 'w' ? 1 : -1) * evaluate(st);
+    if (stand >= beta) return beta;
+    if (stand > alpha) alpha = stand;
+    if (qd >= 4) return alpha;
+    for (const m of orderMoves(legalMoves(st, true))) {
+      const sc = -quiesce(makeMove(st, m), -beta, -alpha, qd + 1);
+      if (sc >= beta) return beta;
+      if (sc > alpha) alpha = sc;
+    }
+    return alpha;
+  }
+
+  function negamax(st, depth, alpha, beta, ply) {
+    const moves = legalMoves(st);
+    if (!moves.length) return inCheck(st, st.t) ? -MATE + ply : 0;
+    if (st.hm >= 100) return 0;
+    if (depth === 0) return quiesce(st, alpha, beta, 0);
+    for (const m of orderMoves(moves)) {
+      const sc = -negamax(makeMove(st, m), depth - 1, -beta, -alpha, ply + 1);
+      if (sc >= beta) return beta;
+      if (sc > alpha) alpha = sc;
+    }
+    return alpha;
+  }
+
+  // Zugwahl des Computers je nach Stufe
+  const LEVELS = {
+    easy:   { label: 'Leicht', depth: 1, noise: 90, random: 0.25, points: 1 },
+    medium: { label: 'Mittel', depth: 2, noise: 15, random: 0,    points: 3 },
+    hard:   { label: 'Schwer', depth: 3, noise: 0,  random: 0,    points: 5 }
+  };
+  function pickMove(st, levelId) {
+    const L = LEVELS[levelId];
+    const moves = orderMoves(legalMoves(st));
+    if (!moves.length) return null;
+    if (L.random && Math.random() < L.random) return moves[Math.floor(Math.random() * moves.length)];
+    let best = null, bestScore = -Infinity, alpha = -Infinity;
+    for (const m of moves) {
+      let sc = -negamax(makeMove(st, m), L.depth - 1, -Infinity, -alpha + (L.noise ? 1e9 : 0), 1);
+      if (L.noise) sc += (Math.random() * 2 - 1) * L.noise;
+      if (sc > bestScore) { bestScore = sc; best = m; }
+      if (!L.noise && sc > alpha) alpha = sc;
+    }
+    return best;
+  }
+
+  // ===================== Schach-Oberfläche =====================
+  const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+  const VS = '︎';   // Textdarstellung erzwingen (sonst zeigt iOS den Bauern als Emoji)
+  const CLOCKS = [[0, 'Ohne'], [5, '5 Min'], [10, '10 Min']];
+
+  const CSS = `
+  .ch-root{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;gap:8px;
+    padding:max(56px,env(safe-area-inset-top)) 12px 14px;box-sizing:border-box;overflow:auto;
+    background:linear-gradient(#1c1240,#2b1b4f);color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+    user-select:none;-webkit-user-select:none}
+  .ch-wrap{width:min(94vw,calc(100dvh - 250px),560px);min-width:260px;display:grid;gap:8px;
+    grid-template-areas:"opp" "board" "me" "status" "btns"}
+  .ch-opp{grid-area:opp}.ch-me{grid-area:me}.ch-board{grid-area:board}.ch-status{grid-area:status}.ch-btns{grid-area:btns}
+  /* Querformat: Brett links so groß wie möglich, Infos rechts daneben */
+  @media (orientation:landscape) and (max-height:640px){
+    .ch-root{padding:max(10px,env(safe-area-inset-top)) 60px 10px;justify-content:center}
+    .ch-wrap{width:auto;min-width:0;grid-template-columns:calc(100dvh - 20px) minmax(190px,260px);
+      grid-template-rows:auto auto 1fr auto;grid-template-areas:"board opp" "board me" "board status" "board btns";column-gap:16px}
+    .ch-btns{flex-direction:column}
+    .ch-status{text-align:left;align-self:center}
+  }
+  .ch-bar{display:flex;align-items:center;gap:8px;min-height:34px}
+  .ch-who{font-weight:700;font-size:15px;white-space:nowrap}
+  .ch-caps{flex:1;font-size:18px;line-height:1;color:#e8d7ff;overflow:hidden;white-space:nowrap;letter-spacing:-2px;
+    font-family:"Segoe UI Symbol","DejaVu Sans","Noto Sans Symbols 2","Apple Symbols",serif}
+  .ch-clock{font:700 17px ui-monospace,Menlo,Consolas,monospace;padding:4px 10px;border-radius:8px;background:#120b2b;color:#e8d7ff;min-width:64px;text-align:center}
+  .ch-clock.on{background:#2fd4c2;color:#12302d}
+  .ch-clock.low{background:#ff7a5c;color:#fff}
+  .ch-board{position:relative;width:100%;aspect-ratio:1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);
+    border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+  .ch-sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;
+    font-size:var(--pc,32px);line-height:1;overflow:hidden;
+    font-family:"Segoe UI Symbol","DejaVu Sans","Noto Sans Symbols 2","Apple Symbols",serif}
+  .ch-l{background:#e6dcf5}.ch-d{background:#8a6cc0}
+  .ch-sq.last.ch-l{background:#f3e3a0}.ch-sq.last.ch-d{background:#c9a94e}
+  .ch-sq.sel{box-shadow:inset 0 0 0 4px #2fd4c2}
+  .ch-sq.check{background:radial-gradient(circle,#ff5f5f 0,#ff5f5f55 45%,transparent 70%)}
+  .ch-sq.tgt::after{content:'';position:absolute;width:28%;height:28%;border-radius:50%;background:rgba(18,11,43,.35)}
+  .ch-sq.tgt.cap::after{width:84%;height:84%;background:none;border:5px solid rgba(18,11,43,.35);box-sizing:border-box}
+  .ch-w{color:#fff;text-shadow:0 0 1px #000,0 0 1px #000,0 0 2px #000,0 2px 2px rgba(0,0,0,.35)}
+  .ch-b{color:#1a1030;text-shadow:0 0 1px rgba(255,255,255,.5)}
+  .ch-co{position:absolute;font:600 10px system-ui,sans-serif;opacity:.65;pointer-events:none}
+  .ch-co.f{right:3px;bottom:1px}.ch-co.r{left:3px;top:2px}
+  .ch-l .ch-co{color:#8a6cc0}.ch-d .ch-co{color:#e6dcf5}
+  .ch-status{text-align:center;min-height:22px;font-size:15px;color:#e8d7ff}
+  .ch-status b{color:#2fd4c2}
+  .ch-btns{display:flex;gap:8px}
+  .ch-btns button,.ch-opt button,.ch-go{flex:1;padding:11px 8px;border:0;border-radius:10px;background:#2f1d55;color:#fff;
+    font:600 14px system-ui,sans-serif;cursor:pointer}
+  .ch-btns button:disabled{opacity:.4;cursor:default}
+  .ch-ov{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:16px;
+    background:rgba(18,11,43,.72)}
+  .ch-ov[hidden]{display:none}
+  .ch-box{width:min(340px,92vw);padding:20px;border-radius:18px;background:#2f1d55;box-shadow:0 10px 30px rgba(0,0,0,.45);text-align:center}
+  .ch-box h2{margin:0 0 6px;font-size:24px;color:#2fd4c2}
+  .ch-box p{margin:0 0 12px;color:#e8d7ff;font-size:14px}
+  .ch-lbl{margin:12px 0 6px;font-size:13px;color:#e8d7ff;text-align:left}
+  .ch-opt{display:flex;gap:6px}
+  .ch-opt button{background:#1c1240;padding:10px 4px;font-size:13px}
+  .ch-opt button.on{background:#2fd4c2;color:#12302d}
+  .ch-opt small{display:block;font-size:11px;opacity:.75;font-weight:500}
+  .ch-go{display:block;width:100%;margin-top:16px;background:#2fd4c2;color:#12302d;font-size:16px}
+  .ch-promo{display:flex;gap:8px;justify-content:center}
+  .ch-promo button{width:58px;height:58px;border:0;border-radius:12px;background:#e6dcf5;font-size:40px;cursor:pointer;
+    font-family:"Segoe UI Symbol","DejaVu Sans","Noto Sans Symbols 2","Apple Symbols",serif}
+  `;
+
+  function mount(container, opts) {
+    opts = opts || {};
+    const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
+    const root = document.createElement('div'); root.className = 'ch-root';
+    root.innerHTML = `
+      <div class="ch-wrap">
+        <div class="ch-bar ch-opp"><span class="ch-who" data-r="oppName">Computer</span><span class="ch-caps" data-r="oppCaps"></span><span class="ch-clock" data-r="oppClock">–</span></div>
+        <div class="ch-board" data-r="board"></div>
+        <div class="ch-bar ch-me"><span class="ch-who" data-r="meName">Du</span><span class="ch-caps" data-r="meCaps"></span><span class="ch-clock" data-r="meClock">–</span></div>
+        <div class="ch-status" data-r="status"></div>
+        <div class="ch-btns">
+          <button data-r="undo">↶ Zug zurück</button>
+          <button data-r="resign">🏳 Aufgeben</button>
+          <button data-r="newg">♻ Neue Partie</button>
+        </div>
+      </div>
+      <div class="ch-ov" data-r="setup">
+        <div class="ch-box">
+          <h2>Schach</h2>
+          <p>Du spielst gegen den Computer.</p>
+          <div class="ch-lbl">Stufe</div>
+          <div class="ch-opt" data-r="optLevel"></div>
+          <div class="ch-lbl">Deine Farbe</div>
+          <div class="ch-opt" data-r="optColor"></div>
+          <div class="ch-lbl">Schachuhr (pro Spieler)</div>
+          <div class="ch-opt" data-r="optClock"></div>
+          <button class="ch-go" data-r="start">Los geht's</button>
+        </div>
+      </div>
+      <div class="ch-ov" data-r="promo" hidden>
+        <div class="ch-box"><h2>Umwandlung</h2><p>In welche Figur soll der Bauer werden?</p><div class="ch-promo" data-r="promoBtns"></div></div>
+      </div>
+      <div class="ch-ov" data-r="result" hidden>
+        <div class="ch-box"><h2 data-r="resTitle"></h2><p data-r="resText"></p><button class="ch-go" data-r="again">Neue Partie</button></div>
+      </div>`;
+    container.appendChild(root);
+    const R = {}; root.querySelectorAll('[data-r]').forEach(el => { R[el.dataset.r] = el; });
+
+    // ---------- Einstellungen (gemerkt) ----------
+    const load = (k, d) => { try { const v = localStorage.getItem('fun-engine.chess.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+    const save = (k, v) => { try { localStorage.setItem('fun-engine.chess.' + k, JSON.stringify(v)); } catch (e) {} };
+    let cfg = { level: load('level', 'medium'), color: load('color', 'w'), clock: load('clock', 0) };
+    function optGroup(el, items, key) {
+      el.innerHTML = '';
+      items.forEach(([val, label, sub]) => {
+        const b = document.createElement('button'); b.type = 'button';
+        b.innerHTML = label + (sub ? '<small>' + sub + '</small>' : '');
+        b.classList.toggle('on', cfg[key] === val);
+        b.addEventListener('click', () => { cfg[key] = val; save(key, val); optGroup(el, items, key); });
+        el.appendChild(b);
+      });
+    }
+    optGroup(R.optLevel, Object.keys(LEVELS).map(k => [k, LEVELS[k].label, LEVELS[k].points + (LEVELS[k].points === 1 ? ' Punkt' : ' Punkte')]), 'level');
+    optGroup(R.optColor, [['w', 'Weiß'], ['b', 'Schwarz'], ['x', 'Zufall']], 'color');
+    optGroup(R.optClock, CLOCKS.map(([m, l]) => [m, l]), 'clock');
+
+    // ---------- Brett aufbauen ----------
+    const squares = [];
+    for (let d = 0; d < 64; d++) {
+      const el = document.createElement('div'); el.className = 'ch-sq';
+      el.addEventListener('click', () => onSquare(boardIndex(d)));
+      R.board.appendChild(el); squares.push(el);
+    }
+
+    const bro = new ResizeObserver(() => { R.board.style.setProperty('--pc', (R.board.clientWidth / 8 * 0.8) + 'px'); });
+    bro.observe(R.board);
+
+    // ---------- Spielzustand ----------
+    let st = initialState(), me = 'w', level = 'medium', history = [], keys = [], lastMove = null;
+    let selected = -1, targets = [], over = true, thinking = false, undoUsed = false;
+    let clockOn = false, time = { w: 0, b: 0 }, lastTick = performance.now(), paused = false;
+    let pendingPromo = null, alive = true, aiTimer = 0;
+
+    const boardIndex = d => me === 'w' ? d : 63 - d;
+    const ai = () => other(me);
+
+    function startGame() {
+      level = cfg.level;
+      me = cfg.color === 'x' ? (Math.random() < 0.5 ? 'w' : 'b') : cfg.color;
+      st = initialState(); history = []; keys = [posKey(st)]; lastMove = null;
+      selected = -1; targets = []; over = false; thinking = false; undoUsed = false;
+      clockOn = cfg.clock > 0; time = { w: cfg.clock * 60000, b: cfg.clock * 60000 }; lastTick = performance.now();
+      R.oppName.textContent = 'Computer · ' + LEVELS[level].label;
+      R.meName.textContent = opts.playerName || 'Du';
+      R.setup.hidden = true; R.result.hidden = true;
+      render();
+      if (st.t === ai()) aiMove();
+    }
+
+    // ---------- Darstellung ----------
+    function fmt(ms) {
+      const s = Math.max(0, Math.ceil(ms / 1000));
+      return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }
+    function captured(color) {   // Figuren dieser Farbe, die geschlagen wurden
+      const start = { p: 8, n: 2, b: 2, r: 2, q: 1 }, now = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+      st.b.forEach(p => { if (p && colorOf(p) === color && p.toLowerCase() in now) now[p.toLowerCase()]++; });
+      let s = '';
+      for (const t of ['q', 'r', 'b', 'n', 'p']) for (let i = 0; i < Math.max(0, start[t] - now[t]); i++) s += GLYPH[t] + VS;
+      return s;
+    }
+    function render() {
+      const checkSq = inCheck(st, st.t) ? st.b.indexOf(st.t === 'w' ? 'K' : 'k') : -1;
+      for (let d = 0; d < 64; d++) {
+        const i = boardIndex(d), el = squares[d], p = st.b[i];
+        const r = i >> 3, c = i & 7, light = (r + c) % 2 === 0;
+        el.className = 'ch-sq ' + (light ? 'ch-l' : 'ch-d');
+        if (lastMove && (i === lastMove.f || i === lastMove.to)) el.classList.add('last');
+        if (i === selected) el.classList.add('sel');
+        if (i === checkSq) el.classList.add('check');
+        const tg = targets.find(m => m.to === i);
+        if (tg) { el.classList.add('tgt'); if (tg.cap) el.classList.add('cap'); }
+        let html = p ? '<span class="' + (colorOf(p) === 'w' ? 'ch-w' : 'ch-b') + '">' + GLYPH[p.toLowerCase()] + VS + '</span>' : '';
+        const dr = Math.floor(d / 8), dc = d % 8;
+        if (dr === 7) html += '<span class="ch-co f">' + 'abcdefgh'[c] + '</span>';
+        if (dc === 0) html += '<span class="ch-co r">' + (8 - r) + '</span>';
+        el.innerHTML = html;
+      }
+      // Geschlagene Figuren: beim jeweiligen Spieler, der sie geschlagen hat
+      R.meCaps.textContent = captured(ai());
+      R.oppCaps.textContent = captured(me);
+      renderClocks();
+      let s = '';
+      if (over) s = '';
+      else if (thinking) s = 'Computer denkt …';
+      else if (st.t === me) s = inCheck(st, me) ? '<b>Schach!</b> Du bist am Zug.' : 'Du bist am Zug.';
+      R.status.innerHTML = s;
+      R.undo.disabled = over || thinking || history.length === 0;
+      R.resign.disabled = over;
+    }
+    function renderClocks() {
+      for (const [el, col] of [[R.meClock, me], [R.oppClock, ai()]]) {
+        el.textContent = clockOn ? fmt(time[col]) : '–';
+        el.classList.toggle('on', !over && clockOn && st.t === col);
+        el.classList.toggle('low', clockOn && time[col] < 20000);
+      }
+    }
+
+    // ---------- Züge ----------
+    function onSquare(i) {
+      if (over || thinking || paused || st.t !== me || pendingPromo) return;
+      const p = st.b[i];
+      const hits = targets.filter(m => m.to === i);
+      if (selected >= 0 && hits.length) {
+        if (hits[0].promo) { askPromo(hits); return; }
+        play(hits[0]); return;
+      }
+      if (p && colorOf(p) === me) {
+        selected = i; targets = legalMoves(st).filter(m => m.f === i);
+      } else { selected = -1; targets = []; }
+      render();
+    }
+    function askPromo(options) {
+      pendingPromo = options;
+      R.promoBtns.innerHTML = '';
+      for (const t of ['q', 'r', 'b', 'n']) {
+        const m = options.find(x => x.promo.toLowerCase() === t);
+        const b = document.createElement('button');
+        b.innerHTML = '<span class="' + (me === 'w' ? 'ch-w' : 'ch-b') + '">' + GLYPH[t] + VS + '</span>';
+        b.addEventListener('click', () => { R.promo.hidden = true; pendingPromo = null; play(m); });
+        R.promoBtns.appendChild(b);
+      }
+      R.promo.hidden = false;
+    }
+    function play(m) {
+      history.push({ st, keys: keys.slice(), lastMove });
+      st = makeMove(st, m); lastMove = m; keys.push(posKey(st));
+      selected = -1; targets = [];
+      render();
+      if (checkEnd()) return;
+      if (st.t === ai()) aiMove();
+    }
+    function aiMove() {
+      thinking = true; render();
+      clearTimeout(aiTimer);
+      aiTimer = setTimeout(() => {
+        if (!alive || over) return;
+        const m = pickMove(st, level);
+        thinking = false;
+        if (!m) { checkEnd(); return; }
+        st = makeMove(st, m); lastMove = m; keys.push(posKey(st));
+        render();
+        checkEnd();
+      }, 350);
+    }
+    function undo() {
+      if (over || thinking || !history.length) return;
+      // bis zum letzten eigenen Zug zurück (also auch den Computerzug danach)
+      let h = history.pop();
+      while (h && h.st.t !== me && history.length) h = history.pop();
+      if (h.st.t !== me) { history.push(h); return; }
+      st = h.st; keys = h.keys; lastMove = h.lastMove;
+      selected = -1; targets = []; undoUsed = true;
+      render();
+    }
+
+    // ---------- Spielende ----------
+    function checkEnd() {
+      const moves = legalMoves(st);
+      const key = keys[keys.length - 1];
+      if (!moves.length) {
+        if (inCheck(st, st.t)) finish(st.t === me ? 'loss' : 'win', 'Schachmatt');
+        else finish('draw', 'Patt');
+        return true;
+      }
+      if (st.hm >= 100) { finish('draw', '50-Züge-Regel'); return true; }
+      if (keys.filter(k => k === key).length >= 3) { finish('draw', 'dreifache Stellungswiederholung'); return true; }
+      if (insufficientMaterial(st.b)) { finish('draw', 'zu wenig Material zum Mattsetzen'); return true; }
+      return false;
+    }
+    function finish(result, reason) {
+      over = true; thinking = false; clearTimeout(aiTimer);
+      render();
+      const pts = LEVELS[level].points;
+      let title, text;
+      if (result === 'win') {
+        title = 'Gewonnen! 🎉';
+        text = reason + '. ' + (undoUsed
+          ? 'Weil du einen Zug zurückgenommen hast, zählt der Sieg nicht für die Rangliste.'
+          : '+' + pts + (pts === 1 ? ' Punkt' : ' Punkte') + ' für die Rangliste (Stufe ' + LEVELS[level].label + ').');
+        if (!undoUsed && typeof opts.onGameOver === 'function') { try { opts.onGameOver(pts); } catch (e) { console.error(e); } }
+      } else if (result === 'loss') { title = 'Verloren'; text = reason + '. Nächstes Mal klappt es!'; }
+      else { title = 'Remis'; text = 'Unentschieden: ' + reason + '.'; }
+      R.resTitle.textContent = title; R.resText.textContent = text;
+      setTimeout(() => { if (alive) R.result.hidden = false; }, 500);
+    }
+
+    // ---------- Schachuhr ----------
+    const clockIv = setInterval(() => {
+      const now = performance.now(), dt = now - lastTick; lastTick = now;
+      if (!clockOn || over || paused || !R.setup.hidden) return;
+      time[st.t] -= dt;
+      if (time[st.t] <= 0) {
+        time[st.t] = 0;
+        const loser = st.t;
+        // Zeit abgelaufen: verloren – außer der Gegner kann gar nicht mehr mattsetzen
+        const oppPieces = st.b.filter(p => p && colorOf(p) !== loser && p.toLowerCase() !== 'k');
+        const cannotMate = oppPieces.length === 0 || (oppPieces.length === 1 && 'nbNB'.includes(oppPieces[0]));
+        if (cannotMate) finish('draw', 'Zeit abgelaufen, aber kein Matt mehr möglich');
+        else finish(loser === me ? 'loss' : 'win', 'Zeit abgelaufen');
+        return;
+      }
+      renderClocks();
+    }, 200);
+
+    // ---------- Knöpfe ----------
+    R.start.addEventListener('click', startGame);
+    R.again.addEventListener('click', () => { R.result.hidden = true; R.setup.hidden = false; });
+    R.newg.addEventListener('click', () => {
+      if (!over && !confirm('Laufende Partie abbrechen und neu starten?')) return;
+      over = true; clearTimeout(aiTimer); thinking = false; R.result.hidden = true; R.setup.hidden = false; render();
+    });
+    R.resign.addEventListener('click', () => { if (!over && confirm('Wirklich aufgeben?')) finish('loss', 'Aufgegeben'); });
+    R.undo.addEventListener('click', undo);
+
+    render();
+
+    return {
+      destroy() { alive = false; clearTimeout(aiTimer); clearInterval(clockIv); bro.disconnect(); root.remove(); style.remove(); },
+      setPaused(v) { paused = !!v; lastTick = performance.now(); }
+    };
+  }
+
+  window.Chess = { mount };
+})();
+</script>
+
 <!-- ===================== MENÜ / STEUERUNG / RANGLISTE ===================== -->
 <script>
 (function () {
@@ -4502,6 +5072,7 @@ c2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     { id: 'snake',     name: 'Snake',       desc: 'Äpfel fressen, Schlange wachsen lassen', frame: true },
     { id: 'runner',    name: 'Aalen läuft', desc: 'Laufen, springen, Edelsteine sammeln',   mod: () => window.AalenLaeuft },
     { id: 'blockfall', name: 'Blockfall',   desc: 'Blöcke stapeln, Reihen füllen',          mod: () => window.Blockfall },
+    { id: 'chess',     name: 'Schach',      desc: 'Gegen den Computer, drei Stufen',        mod: () => window.Chess, sum: true },
   ];
 
   const store = {
@@ -4560,11 +5131,13 @@ c2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   }
 
   // ---------- Rangliste ansehen ----------
-  function bestPerPlayer(list) {
+  // sum = true: Punkte aller Spiele werden addiert (Schach), sonst zählt die beste Leistung
+  function bestPerPlayer(list, sum) {
     const m = {};
     list.forEach(g => {
       const k = String(g.name).trim().toLowerCase(), c = m[k];
       if (!c) m[k] = { name: g.name, score: g.score, at: g.at, plays: 1 };
+      else if (sum) { c.plays++; c.score += g.score; if (g.at > c.at) c.at = g.at; }
       else { c.plays++; if (g.score > c.score || (g.score === c.score && g.at < c.at)) { c.score = g.score; c.at = g.at; } }
     });
     return Object.values(m).sort((a, b) => b.score - a.score || a.at - b.at).slice(0, 20);
@@ -4586,7 +5159,7 @@ c2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
        ['pts', String(g.score)]].forEach(([c, t]) => {
         const s = document.createElement('span'); s.className = c; s.textContent = t; li.appendChild(s);
       });
-      if (g.plays > 1) { const c = document.createElement('span'); c.className = 'cnt'; c.textContent = g.plays + ' Spiele'; li.querySelector('.who').appendChild(c); }
+      if (g.plays > 1 || (GAMES.find(x => x.id === currentId) || {}).sum) { const c = document.createElement('span'); c.className = 'cnt'; const sumGame = (GAMES.find(x => x.id === currentId) || {}).sum; c.textContent = g.plays + (sumGame ? (g.plays === 1 ? ' Sieg' : ' Siege') : ' Spiele'); li.querySelector('.who').appendChild(c); }
       list.appendChild(li);
     });
   }
@@ -4595,7 +5168,8 @@ c2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     const g = GAMES.find(x => x.id === id);
     if (current && current.setPaused) current.setPaused(true);
     $('lb-title').textContent = '🏆 ' + g.name;
-    const local = bestPerPlayer(store.get('fun-engine.games.' + id, []));
+    $('lb-rule').textContent = g.sum ? 'Punkte aus allen Siegen werden zusammengezählt (Leicht 1 · Mittel 3 · Schwer 5).' : 'Pro Spieler zählt nur die beste Leistung.';
+    const local = bestPerPlayer(store.get('fun-engine.games.' + id, []), g.sum);
     renderBoard(local, SCORE_API ? 'Lade Rangliste aller Spieler …' : 'Die Spiele auf diesem Gerät.');
     lbDlg.style.display = 'flex';
     if (!SCORE_API) return;
