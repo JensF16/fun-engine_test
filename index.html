@@ -5359,6 +5359,553 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 })();
 </script>
 
+<!-- ===================== SPIEL 5 + 6: IDLE (Suppenküche Aalen, Fuchsbau) ===================== -->
+<script>
+/* ==========================================================
+   IDLE-SPIELE – gemeinsames Grundgerüst + Suppenküche Aalen + Fuchsbau
+   SuppenkuecheAalen.mount / Fuchsbau.mount(container, opts) -> { destroy(), setPaused(v) }
+   ========================================================== */
+(function () {
+  'use strict';
+
+  // ---------- Zahlen schön formatieren (deutsch) ----------
+  const NAMES = ['', '', ' Mio', ' Mrd', ' Bio', ' Brd', ' Trio', ' Trd', ' Quad', ' Quadrd', ' Quint', ' Quintrd'];
+  function fmt(n, dec) {
+    if (!isFinite(n)) return '∞';
+    if (n < 0) return '-' + fmt(-n, dec);
+    if (n < 1000) return n < 10 && dec ? n.toFixed(1).replace('.', ',') : Math.floor(n).toLocaleString('de-DE');
+    if (n < 1e6) return Math.floor(n).toLocaleString('de-DE');
+    const e = Math.floor(Math.log10(n) / 3);
+    if (e < NAMES.length) return (n / Math.pow(1000, e)).toFixed(2).replace('.', ',') + NAMES[e];
+    return n.toExponential(2).replace('.', ',');
+  }
+  function fmtTime(sec) {
+    sec = Math.floor(sec);
+    const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+    if (h) return h + ' Std ' + m + ' Min';
+    if (m) return m + ' Min ' + (sec % 60) + ' Sek';
+    return sec + ' Sek';
+  }
+
+  const COST_GROWTH = 1.15;
+  const MILESTONES = [25, 50, 100, 150, 200, 300, 400, 500];   // je Meilenstein: Produktion dieser Stufe x2
+  const OFFLINE_CAP = 8 * 3600;                                 // höchstens 8 Stunden Offline-Gewinn
+  const PRESTIGE_MIN = 1e6;
+
+  const CSS = `
+  .id-root{position:absolute;inset:0;display:grid;grid-template-rows:auto auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);gap:0;overflow:hidden;
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff;user-select:none;-webkit-user-select:none}
+  .id-head{padding:max(14px,env(safe-area-inset-top)) 60px 8px;text-align:center}
+  .id-money{font-size:clamp(20px,6.5vw,30px);font-weight:800;line-height:1.15}
+  @media (orientation:landscape) and (max-height:640px){.id-money{font-size:clamp(18px,3.2vw,26px)}}
+  .id-rate{font-size:14px;opacity:.85}
+  .id-scene{position:relative;height:min(34vh,260px);touch-action:manipulation;cursor:pointer}
+  .id-scene canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .id-tapinfo{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:13px;font-weight:600;
+    text-shadow:0 1px 3px rgba(0,0,0,.6);pointer-events:none}
+  .id-panel{display:flex;flex-direction:column;min-height:0;min-width:0;background:rgba(0,0,0,.25);border-radius:18px 18px 0 0}
+  .id-tabs{display:flex;gap:6px;padding:10px 10px 6px}
+  .id-tabs button{flex:1;padding:9px 4px;border:0;border-radius:10px;background:rgba(255,255,255,.1);color:#fff;
+    font:600 13px system-ui,sans-serif;cursor:pointer;position:relative}
+  .id-tabs button.on{background:#fff;color:#1c1240}
+  .id-tabs button .dot{position:absolute;top:4px;right:6px;width:8px;height:8px;border-radius:50%;background:#ffd84a}
+  .id-amt{display:flex;gap:6px;padding:0 10px 6px;align-items:center;font-size:12px;opacity:.95}
+  .id-amt button{padding:5px 10px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff;font:600 12px system-ui;cursor:pointer}
+  .id-amt button.on{background:#ffd84a;color:#3a2a00}
+  .id-list{flex:1;overflow-y:auto;padding:0 10px max(14px,env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+  .id-item{display:flex;align-items:center;gap:10px;padding:9px 10px;margin-bottom:7px;border-radius:12px;
+    background:rgba(255,255,255,.08);cursor:pointer}
+  .id-item.can{background:rgba(255,255,255,.17);box-shadow:inset 0 0 0 1.5px rgba(255,216,74,.65)}
+  .id-item.no{opacity:.55;cursor:default}
+  .id-item.hidden{filter:blur(0);opacity:.35}
+  .id-ico{width:42px;height:42px;flex:none;border-radius:10px;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;
+    font-size:24px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+  .id-txt{flex:1;min-width:0}
+  .id-txt b{display:block;font-size:14px}
+  .id-txt small{display:block;font-size:12px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .id-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.15);margin-top:4px;overflow:hidden}
+  .id-bar i{display:block;height:100%;background:#ffd84a}
+  .id-buy{flex:none;text-align:right;font-size:12px}
+  .id-buy b{display:block;font-size:14px;color:#ffd84a}
+  .id-own{font-size:20px;font-weight:800;min-width:34px;text-align:right}
+  .id-box{padding:14px;border-radius:14px;background:rgba(255,255,255,.1);margin-bottom:10px;font-size:14px;line-height:1.45}
+  .id-box h3{margin:0 0 6px;font-size:16px}
+  .id-big{display:block;width:100%;margin-top:10px;padding:12px;border:0;border-radius:12px;background:#ffd84a;color:#3a2a00;
+    font:700 15px system-ui,sans-serif;cursor:pointer}
+  .id-big:disabled{opacity:.45;cursor:default}
+  .id-float{position:absolute;pointer-events:none;font-weight:800;font-size:18px;text-shadow:0 2px 4px rgba(0,0,0,.5);
+    animation:idfloat .9s ease-out forwards}
+  @keyframes idfloat{to{transform:translateY(-60px);opacity:0}}
+  .id-ov{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}
+  .id-ov[hidden]{display:none}
+  .id-ov .id-card{width:min(330px,92vw);padding:20px;border-radius:18px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+  .id-ov h2{margin:0 0 6px;font-size:22px}
+  .id-ov p{margin:0;font-size:15px;opacity:.9}
+  @media (orientation:landscape) and (max-height:640px){
+    .id-root{grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+    .id-head{grid-column:1;padding:max(10px,env(safe-area-inset-top)) 56px 4px}
+    .id-scene{grid-column:1;grid-row:2;height:auto}
+    .id-panel{grid-column:2;grid-row:1/3;border-radius:18px 0 0 18px;padding-top:50px}
+  }`;
+
+  function makeIdle(cfg) {
+    return function mount(container, opts) {
+      opts = opts || {};
+      const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
+      const root = document.createElement('div'); root.className = 'id-root';
+      root.style.background = cfg.bg;
+      root.innerHTML = `
+        <div class="id-head"><div class="id-money" data-r="money"></div><div class="id-rate" data-r="rate"></div></div>
+        <div class="id-scene" data-r="scene"><canvas data-r="cv"></canvas><div class="id-tapinfo" data-r="tapinfo"></div></div>
+        <div class="id-panel">
+          <div class="id-tabs" data-r="tabs"></div>
+          <div class="id-amt" data-r="amt"></div>
+          <div class="id-list" data-r="list"></div>
+        </div>
+        <div class="id-ov" data-r="ov" hidden><div class="id-card" data-r="card"></div></div>`;
+      container.appendChild(root);
+      const R = {}; root.querySelectorAll('[data-r]').forEach(el => { R[el.dataset.r] = el; });
+      R.card.style.background = cfg.cardBg;
+
+      // ---------- Spielstand ----------
+      const KEY = 'fun-engine.idle.' + cfg.id;
+      const fresh = () => ({ money: 0, total: 0, allTime: 0, owned: {}, ups: {}, stars: 0, taps: 0, seasons: 0, last: Date.now() });
+      let S;
+      try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || 'null') || {}); } catch (e) { S = fresh(); }
+      const save = () => { S.last = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+      // ---------- Berechnungen ----------
+      const own = g => S.owned[g.id] || 0;
+      const costOf = (g, n) => g.cost * Math.pow(COST_GROWTH, own(g)) * (Math.pow(COST_GROWTH, n) - 1) / (COST_GROWTH - 1);
+      function maxAffordable(g) {
+        const c0 = g.cost * Math.pow(COST_GROWTH, own(g));
+        return Math.max(0, Math.floor(Math.log(S.money * (COST_GROWTH - 1) / c0 + 1) / Math.log(COST_GROWTH)));
+      }
+      const milestoneMult = g => Math.pow(2, MILESTONES.filter(m => own(g) >= m).length);
+      function upgradeMult(target) {
+        let m = 1;
+        for (const u of cfg.upgrades) if (S.ups[u.id] && (u.target === target)) m *= u.mult;
+        return m;
+      }
+      const starMult = () => 1 + S.stars * 0.1;
+      const genRate = g => own(g) * g.prod * milestoneMult(g) * upgradeMult(g.id) * upgradeMult('all') * starMult();
+      const rate = () => cfg.gens.reduce((s, g) => s + genRate(g), 0);
+      const tapValue = () => Math.max(1, rate() * 0.05) * upgradeMult('tap') * starMult();
+      const starsAvailable = () => Math.max(0, Math.floor(Math.sqrt(S.total / PRESTIGE_MIN)) - 0);   // Sterne für diese Saison
+      function earn(x) { S.money += x; S.total += x; S.allTime += x; }
+
+      // ---------- Offline-Gewinn ----------
+      const away = Math.min(OFFLINE_CAP, Math.max(0, (Date.now() - (S.last || Date.now())) / 1000));
+      if (away > 30 && rate() > 0) {
+        const gain = rate() * away;
+        earn(gain);
+        showOverlay('Willkommen zurück!', cfg.offlineText(fmt(gain), fmtTime(away)), 'Weiter');
+      }
+
+      // ---------- Oberfläche ----------
+      let tab = 'gens', amount = 1;
+      const TABS = [['gens', cfg.tabGens], ['ups', 'Verbesserungen'], ['season', cfg.prestigeTab]];
+      function renderTabs() {
+        R.tabs.innerHTML = '';
+        TABS.forEach(([id, label]) => {
+          const b = document.createElement('button'); b.textContent = label; b.classList.toggle('on', tab === id);
+          if (id === 'ups' && cfg.upgrades.some(u => !S.ups[u.id] && unlocked(u) && S.money >= u.cost)) b.insertAdjacentHTML('beforeend', '<span class="dot"></span>');
+          if (id === 'season' && starsAvailable() > 0 && S.total >= PRESTIGE_MIN) b.insertAdjacentHTML('beforeend', '<span class="dot"></span>');
+          b.addEventListener('click', () => { tab = id; renderAll(); R.list.scrollTop = 0; });
+          R.tabs.appendChild(b);
+        });
+        R.amt.style.display = tab === 'gens' ? '' : 'none';
+        R.amt.innerHTML = 'Kaufen: ';
+        [[1, '×1'], [10, '×10'], [0, 'Max']].forEach(([n, l]) => {
+          const b = document.createElement('button'); b.textContent = l; b.classList.toggle('on', amount === n);
+          b.addEventListener('click', () => { amount = n; renderAll(); });
+          R.amt.appendChild(b);
+        });
+      }
+      const unlocked = u => !u.req || own(cfg.gens.find(g => g.id === u.req.gen) || {}) >= u.req.n || (u.req.total && S.allTime >= u.req.total);
+
+      function renderList() {
+        R.list.innerHTML = '';
+        if (tab === 'gens') {
+          let shownLocked = false;
+          cfg.gens.forEach((g, i) => {
+            const visible = own(g) > 0 || i === 0 || own(cfg.gens[i - 1]) > 0 || S.allTime >= g.cost * 0.5;
+            if (!visible) { if (shownLocked) return; shownLocked = true; }
+            const n = amount === 0 ? Math.max(1, maxAffordable(g)) : amount;
+            const c = costOf(g, n), can = S.money >= c;
+            const next = MILESTONES.find(m => own(g) < m), prev = [0].concat(MILESTONES).filter(m => own(g) >= m).pop();
+            const el = document.createElement('div');
+            el.className = 'id-item ' + (visible ? (can ? 'can' : 'no') : 'hidden');
+            el.innerHTML = `<div class="id-ico">${visible ? g.icon : '❔'}</div>
+              <div class="id-txt"><b>${visible ? g.name : '???'}</b>
+                <small>${visible ? (own(g) ? '+' + fmt(genRate(g), true) + ' ' + cfg.unit + '/Sek · ' : '') + g.desc : 'Noch nicht entdeckt'}</small>
+                ${visible && next ? `<div class="id-bar"><i style="width:${(own(g) - prev) / (next - prev) * 100}%"></i></div>` : ''}</div>
+              <div class="id-buy"><b>${visible ? fmt(c) + ' ' + cfg.unitShort : ''}</b>${visible ? '×' + n : ''}</div>
+              <div class="id-own">${visible ? own(g) : ''}</div>`;
+            if (visible) el.addEventListener('click', () => buy(g));
+            R.list.appendChild(el);
+          });
+        } else if (tab === 'ups') {
+          const list = cfg.upgrades.filter(u => !S.ups[u.id] && unlocked(u)).sort((a, b) => a.cost - b.cost);
+          if (!list.length) R.list.innerHTML = `<div class="id-box">Gerade keine Verbesserungen verfügbar. Bau weiter aus – neue tauchen bei 10, 25 und 50 Stück auf.</div>`;
+          list.forEach(u => {
+            const can = S.money >= u.cost;
+            const el = document.createElement('div'); el.className = 'id-item ' + (can ? 'can' : 'no');
+            el.innerHTML = `<div class="id-ico">${u.icon}</div><div class="id-txt"><b>${u.name}</b><small>${u.desc}</small></div>
+              <div class="id-buy"><b>${fmt(u.cost)} ${cfg.unitShort}</b></div>`;
+            el.addEventListener('click', () => { if (S.money >= u.cost) { S.money -= u.cost; S.ups[u.id] = true; renderAll(); } });
+            R.list.appendChild(el);
+          });
+          const done = cfg.upgrades.filter(u => S.ups[u.id]).length;
+          R.list.insertAdjacentHTML('beforeend', `<div class="id-box" style="opacity:.7">${done} von ${cfg.upgrades.length} Verbesserungen gekauft.</div>`);
+        } else {
+          const st = starsAvailable(), ok = S.total >= PRESTIGE_MIN && st > 0;
+          R.list.innerHTML = `
+            <div class="id-box"><h3>${cfg.prestigeIcon} ${cfg.prestigeTitle}</h3>${cfg.prestigeText}
+              <br><br>Du hast <b>${S.stars} ${cfg.starName}</b> → <b>+${S.stars * 10} %</b> auf alles.
+              <br>Ein Neustart jetzt bringt <b>${ok ? st : 0} ${cfg.starName}</b> dazu.
+              ${S.total < PRESTIGE_MIN ? `<br><small>Möglich ab ${fmt(PRESTIGE_MIN)} ${cfg.unitShort} in dieser ${cfg.seasonWord} (bisher ${fmt(S.total)}).</small>` : ''}
+              <button class="id-big" data-a="prestige" ${ok ? '' : 'disabled'}>${cfg.prestigeButton}</button></div>
+            <div class="id-box"><h3>📊 Statistik</h3>
+              Diese ${cfg.seasonWord}: ${fmt(S.total)} ${cfg.unitShort}<br>
+              Insgesamt verdient: ${fmt(S.allTime)} ${cfg.unitShort}<br>
+              ${cfg.seasonWordPl} gespielt: ${S.seasons + 1}<br>
+              Antippen: ${fmt(S.taps)}×</div>
+            <div class="id-box"><button class="id-big" data-a="reset" style="background:rgba(255,255,255,.15);color:#fff">Spielstand komplett löschen</button></div>`;
+          const pb = R.list.querySelector('[data-a=prestige]');
+          if (pb) pb.addEventListener('click', () => {
+            if (!confirm(cfg.prestigeConfirm(st))) return;
+            const keep = { stars: S.stars + st, allTime: S.allTime, taps: S.taps, seasons: S.seasons + 1 };
+            S = Object.assign(fresh(), keep); save(); tab = 'gens'; renderAll();
+            showOverlay(cfg.prestigeIcon + ' ' + cfg.prestigeDone, '+' + st + ' ' + cfg.starName + ' – ab jetzt +' + S.stars * 10 + ' % auf alles.', 'Los geht\'s');
+          });
+          R.list.querySelector('[data-a=reset]').addEventListener('click', () => {
+            if (!confirm('Wirklich alles löschen? Auch ' + cfg.starName + ' und Statistik gehen verloren.')) return;
+            S = fresh(); save(); tab = 'gens'; renderAll();
+          });
+        }
+      }
+      function renderHead() {
+        R.money.textContent = cfg.moneyIcon + ' ' + fmt(S.money) + ' ' + cfg.unitShort;
+        R.rate.textContent = fmt(rate(), true) + ' ' + cfg.unit + ' pro Sekunde' + (S.stars ? ' · ' + cfg.prestigeIcon + ' ' + S.stars : '');
+        R.tapinfo.textContent = cfg.tapText + ' (+' + fmt(tapValue()) + ')';
+      }
+      function renderAll() { renderTabs(); renderList(); renderHead(); }
+
+      function buy(g) {
+        const n = amount === 0 ? maxAffordable(g) : amount;
+        if (n < 1) return;
+        const c = costOf(g, n);
+        if (S.money < c) return;
+        const before = milestoneMult(g);
+        S.money -= c; S.owned[g.id] = own(g) + n;
+        if (milestoneMult(g) > before) floatText('Meilenstein! ' + g.name + ' ×2', R.scene.clientWidth / 2, 40, '#ffd84a');
+        renderAll();
+      }
+
+      function showOverlay(title, text, btn) {
+        R.card.innerHTML = `<h2>${title}</h2><p>${text}</p><button class="id-big">${btn}</button>`;
+        R.card.querySelector('button').addEventListener('click', () => { R.ov.hidden = true; });
+        R.ov.hidden = false;
+      }
+      function floatText(t, x, y, color) {
+        const f = document.createElement('div'); f.className = 'id-float'; f.textContent = t;
+        f.style.left = (x - 40) + 'px'; f.style.top = (y - 20) + 'px'; f.style.color = color || '#fff';
+        f.style.width = '80px'; f.style.textAlign = 'center'; f.style.whiteSpace = 'nowrap'; f.style.overflow = 'visible';
+        R.scene.appendChild(f); setTimeout(() => f.remove(), 900);
+      }
+
+      // ---------- Antippen ----------
+      let tapPulse = 0;
+      R.scene.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        if (paused) return;
+        const v = tapValue(); earn(v); S.taps++; tapPulse = 1;
+        const r = R.scene.getBoundingClientRect();
+        floatText('+' + fmt(v), e.clientX - r.left, e.clientY - r.top);
+        scene.onTap && scene.onTap();
+        renderHead();
+      });
+
+      // ---------- Szene (Canvas) ----------
+      const ctx = R.cv.getContext('2d');
+      let W = 0, H = 0, dpr = 1;
+      function resize() {
+        const r = R.scene.getBoundingClientRect(); dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = r.width; H = r.height; R.cv.width = Math.max(1, Math.round(W * dpr)); R.cv.height = Math.max(1, Math.round(H * dpr));
+      }
+      const ro = new ResizeObserver(resize); ro.observe(R.scene); resize();
+      const scene = cfg.scene();
+
+      // ---------- Schleife ----------
+      let paused = false, alive = true, last = performance.now(), t = 0, uiT = 0, saveT = 0, raf = 0;
+      function frame(now) {
+        if (!alive) return;
+        const dt = Math.min(0.25, (now - last) / 1000); last = now;
+        if (!paused) {
+          t += dt;
+          earn(rate() * dt);
+          tapPulse = Math.max(0, tapPulse - dt * 4);
+          uiT += dt; saveT += dt;
+          if (uiT > 0.25) { uiT = 0; renderHead(); if (tab !== 'season') refreshAfford(); }
+          if (saveT > 3) { saveT = 0; save(); }
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        scene.draw(ctx, W, H, t, { owned: id => S.owned[id] || 0, pulse: tapPulse, ups: S.ups });
+        raf = requestAnimationFrame(frame);
+      }
+      // Kaufbarkeit live nachführen, ohne die Liste ständig neu aufzubauen
+      let lastSig = '';
+      function refreshAfford() {
+        const sig = cfg.gens.map(g => S.money >= costOf(g, amount === 0 ? Math.max(1, maxAffordable(g)) : amount) ? 1 : 0).join('')
+          + '|' + cfg.upgrades.map(u => !S.ups[u.id] && unlocked(u) && S.money >= u.cost ? 1 : 0).join('')
+          + '|' + (amount === 0 ? cfg.gens.map(maxAffordable).join(',') : '');
+        if (sig !== lastSig) { lastSig = sig; renderTabs(); renderList(); }
+      }
+      const onVis = () => { if (document.hidden) save(); };
+      document.addEventListener('visibilitychange', onVis);
+      window.addEventListener('pagehide', save);
+
+      renderAll();
+      raf = requestAnimationFrame(frame);
+
+      return {
+        destroy() {
+          alive = false; cancelAnimationFrame(raf); save(); ro.disconnect();
+          document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pagehide', save);
+          root.remove(); style.remove();
+        },
+        setPaused(v) { paused = !!v; last = performance.now(); }
+      };
+    };
+  }
+
+  // Kleine Zeichenhilfen für die Szenen
+  function rr(c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+  }
+  function emoji(c, ch, x, y, size) {
+    c.font = size + 'px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#000'; c.fillText(ch, x, y);
+  }
+
+  // =====================================================================
+  // 1) SUPPENKÜCHE AALEN
+  // =====================================================================
+  window.SuppenkuecheAalen = { mount: makeIdle({
+    id: 'suppe',
+    bg: 'linear-gradient(#18324a 0%, #2b4a6b 45%, #5b3a2a 100%)',
+    cardBg: '#2b4a6b',
+    moneyIcon: '💶', unit: '€', unitShort: '€',
+    tabGens: 'Ausbauen',
+    tapText: 'Tippen = Suppe schöpfen',
+    offlineText: (g, t) => `Deine Stände haben ${t} lang ohne dich weiterverkauft:<br><b style="font-size:22px">+${g} €</b>`,
+    gens: [
+      { id: 'topf',    icon: '🍲', name: 'Suppentopf',           cost: 15,      prod: 0.5,    desc: 'Ein weiterer Topf auf dem Herd' },
+      { id: 'helfer',  icon: '🧑‍🍳', name: 'Helfer am Stand',      cost: 120,     prod: 4,      desc: 'Schöpft, kassiert, lächelt' },
+      { id: 'kanone',  icon: '🔥', name: 'Gulaschkanone',        cost: 1100,    prod: 30,     desc: 'Riesiger Kessel auf Rädern' },
+      { id: 'stand2',  icon: '🎪', name: 'Zweiter Marktstand',   cost: 12000,   prod: 220,    desc: 'Auf dem Reichsstädter Advent' },
+      { id: 'truck',   icon: '🚚', name: 'Suppen-Foodtruck',     cost: 130000,  prod: 1600,   desc: 'Fährt zu Stadtfest und Spionierfest' },
+      { id: 'halle',   icon: '🏛️', name: 'Suppenhalle Altstadt', cost: 1.4e6,   prod: 12000,  desc: 'Eigene Halle am Marktplatz' },
+      { id: 'liefer',  icon: '🛵', name: 'Lieferdienst Ostalb',  cost: 2e7,     prod: 95000,  desc: 'Von Ellwangen bis Heidenheim' },
+      { id: 'fabrik',  icon: '🏭', name: 'Suppenfabrik',         cost: 3.3e8,   prod: 800000, desc: 'Suppe aus Aalen für ganz Württemberg' },
+      { id: 'kette',   icon: '🌍', name: 'Internationale Kette', cost: 5.1e9,   prod: 7e6,    desc: '„Aalener Suppe“ weltweit' },
+      { id: 'mond',    icon: '🚀', name: 'Suppe auf dem Mond',   cost: 7.5e10,  prod: 6e7,    desc: 'Erste Suppenküche im All' }
+    ],
+    upgrades: [
+      { id: 'u1', icon: '🥄', name: 'Größere Kelle',        cost: 100,    target: 'tap',    mult: 2, desc: 'Antippen bringt doppelt so viel', req: { total: 50 } },
+      { id: 'u2', icon: '🧂', name: 'Geheime Gewürzmischung', cost: 500,  target: 'topf',   mult: 2, desc: 'Suppentöpfe ×2', req: { gen: 'topf', n: 10 } },
+      { id: 'u3', icon: '👕', name: 'Vereins-Shirts',        cost: 3000,   target: 'helfer', mult: 2, desc: 'Helfer ×2', req: { gen: 'helfer', n: 10 } },
+      { id: 'u4', icon: '🎄', name: 'Lichterkette am Stand', cost: 15000,  target: 'all',    mult: 1.5, desc: 'Alles ×1,5 – mehr Laufkundschaft', req: { total: 8000 } },
+      { id: 'u5', icon: '🪵', name: 'Brennholz-Vorrat',      cost: 40000,  target: 'kanone', mult: 2, desc: 'Gulaschkanonen ×2', req: { gen: 'kanone', n: 10 } },
+      { id: 'u6', icon: '📣', name: 'Instagram-Kanal',       cost: 250000, target: 'all',    mult: 2, desc: 'Alles ×2', req: { total: 150000 } },
+      { id: 'u7', icon: '🥖', name: 'Brot dazu',             cost: 5e5,    target: 'stand2', mult: 2, desc: 'Marktstände ×2', req: { gen: 'stand2', n: 10 } },
+      { id: 'u8', icon: '🥄', name: 'Goldene Kelle',         cost: 1e6,    target: 'tap',    mult: 5, desc: 'Antippen ×5', req: { total: 5e5 } },
+      { id: 'u9', icon: '⛽', name: 'Elektro-Foodtrucks',     cost: 5e6,    target: 'truck',  mult: 2, desc: 'Foodtrucks ×2', req: { gen: 'truck', n: 10 } },
+      { id: 'u10', icon: '📺', name: 'Fernsehauftritt',      cost: 2.5e7,  target: 'all',    mult: 2, desc: 'Alles ×2', req: { total: 1e7 } },
+      { id: 'u11', icon: '🏛️', name: 'Denkmalschutz-Bonus',  cost: 6e7,    target: 'halle',  mult: 2, desc: 'Suppenhallen ×2', req: { gen: 'halle', n: 10 } },
+      { id: 'u12', icon: '🗺️', name: 'Routenplanung',         cost: 8e8,    target: 'liefer', mult: 2, desc: 'Lieferdienst ×2', req: { gen: 'liefer', n: 10 } },
+      { id: 'u13', icon: '⭐', name: 'Sterne-Koch',           cost: 3e9,    target: 'all',    mult: 3, desc: 'Alles ×3', req: { total: 1e9 } },
+      { id: 'u14', icon: '🤖', name: 'Schöpf-Roboter',        cost: 1.2e10, target: 'fabrik', mult: 2, desc: 'Fabriken ×2', req: { gen: 'fabrik', n: 10 } }
+    ],
+    prestigeTab: 'Saison', prestigeIcon: '⭐', prestigeTitle: 'Neue Saison', starName: 'Rezeptsterne',
+    seasonWord: 'Saison', seasonWordPl: 'Saisons',
+    prestigeText: 'Beende die Saison: Geld und Ausbauten werden zurückgesetzt, aber du nimmst Rezeptsterne mit. Jeder Stern bringt dauerhaft +10 % auf alle Einnahmen.',
+    prestigeButton: '⭐ Saison beenden & neu starten',
+    prestigeConfirm: st => 'Saison beenden? Geld, Ausbauten und Verbesserungen werden zurückgesetzt – du bekommst ' + st + ' Rezeptsterne.',
+    prestigeDone: 'Neue Saison!',
+    scene() {
+      const steam = [], snow = [];
+      for (let i = 0; i < 40; i++) snow.push({ x: Math.random(), y: Math.random(), s: 1 + Math.random() * 2, v: 8 + Math.random() * 14 });
+      return {
+        onTap() { for (let i = 0; i < 5; i++) steam.push({ x: (Math.random() - 0.5) * 30, y: 0, life: 1, r: 6 + Math.random() * 8 }); },
+        draw(c, W, H, t, s) {
+          c.clearRect(0, 0, W, H);
+          const cx = W / 2, base = H * 0.86, k = Math.min(W / 360, H / 230);
+          // Schnee
+          c.fillStyle = 'rgba(255,255,255,0.8)';
+          for (const f of snow) { const y = (f.y * H + t * f.v) % H; c.beginPath(); c.arc((f.x * W + Math.sin(t + f.y * 9) * 6) % W, y, f.s, 0, Math.PI * 2); c.fill(); }
+          // Lichterkette
+          for (let i = 0; i <= 12; i++) {
+            const x = W * 0.05 + i * W * 0.075, y = H * 0.08 + Math.sin(i / 12 * Math.PI) * H * 0.06;
+            const on = (Math.floor(t * 2) + i) % 3 !== 0;
+            c.fillStyle = on ? ['#ffd84a', '#ff6b6b', '#7ddc6a', '#5bb8ff'][i % 4] : 'rgba(255,255,255,0.25)';
+            c.beginPath(); c.arc(x, y, 3.5, 0, Math.PI * 2); c.fill();
+          }
+          // Marktstand: Dach mit Streifen
+          const sw = 220 * k, sx = cx - sw / 2, roofY = base - 150 * k;
+          for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#fff' : '#c62828'; c.fillRect(sx + i * sw / 8, roofY, sw / 8, 26 * k); }
+          c.fillStyle = '#c62828';
+          for (let i = 0; i < 8; i++) { c.beginPath(); c.arc(sx + (i + 0.5) * sw / 8, roofY + 26 * k, sw / 16, 0, Math.PI); c.fillStyle = i % 2 ? '#fff' : '#c62828'; c.fill(); }
+          // Pfosten + Theke
+          c.fillStyle = '#6b4528'; c.fillRect(sx + 6 * k, roofY + 26 * k, 8 * k, 124 * k); c.fillRect(sx + sw - 14 * k, roofY + 26 * k, 8 * k, 124 * k);
+          c.fillStyle = '#8a5a2e'; rr(c, sx - 6 * k, base - 46 * k, sw + 12 * k, 46 * k, 6 * k); c.fill();
+          c.fillStyle = '#a8703a'; c.fillRect(sx - 6 * k, base - 46 * k, sw + 12 * k, 7 * k);
+          // Schild
+          c.fillStyle = '#fff3d6'; rr(c, cx - 62 * k, base - 36 * k, 124 * k, 24 * k, 5 * k); c.fill();
+          c.fillStyle = '#7a2a1a'; c.font = `800 ${13 * k}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillText('SUPPENKÜCHE AALEN', cx, base - 24 * k);
+          // Großer Topf (pulsiert beim Tippen)
+          const pk = 1 + s.pulse * 0.06, py = base - 50 * k;
+          c.save(); c.translate(cx, py); c.scale(pk, pk);
+          c.fillStyle = '#3a3a44'; rr(c, -44 * k, -54 * k, 88 * k, 54 * k, 10 * k); c.fill();
+          c.fillStyle = '#55555f'; c.fillRect(-48 * k, -58 * k, 96 * k, 8 * k);
+          c.fillStyle = '#e0812a'; c.beginPath(); c.ellipse(0, -56 * k, 42 * k, 6 * k, 0, 0, Math.PI * 2); c.fill();   // Suppe
+          c.fillStyle = '#3a3a44'; c.fillRect(-56 * k, -46 * k, 12 * k, 6 * k); c.fillRect(44 * k, -46 * k, 12 * k, 6 * k);  // Griffe
+          // Kelle
+          c.strokeStyle = '#b8b8c4'; c.lineWidth = 4 * k; c.lineCap = 'round';
+          const la = Math.sin(t * 2) * 0.2 - s.pulse * 0.6;
+          c.beginPath(); c.moveTo(18 * k, -58 * k); c.lineTo(18 * k + Math.sin(la + 0.5) * 50 * k, -58 * k - Math.cos(la + 0.5) * 50 * k); c.stroke();
+          c.restore();
+          // Dampf
+          if (Math.random() < 0.15 + 0.02 * Math.min(20, s.owned('topf'))) steam.push({ x: (Math.random() - 0.5) * 60 * k, y: 0, life: 1, r: 5 + Math.random() * 7 });
+          for (const p of steam) { p.y -= 30 * k * 0.016 * 3; p.x += Math.sin(t * 3 + p.r) * 0.3; p.life -= 0.012; }
+          for (let i = steam.length - 1; i >= 0; i--) if (steam[i].life <= 0) steam.splice(i, 1);
+          for (const p of steam) { c.fillStyle = `rgba(255,255,255,${p.life * 0.35})`; c.beginPath(); c.arc(cx + p.x, py - 64 * k + p.y, p.r * k * (1.6 - p.life * 0.6), 0, Math.PI * 2); c.fill(); }
+          // Ausbauten als kleine Symbole neben dem Stand
+          const extras = [['helfer', '🧑‍🍳'], ['kanone', '🔥'], ['stand2', '🎪'], ['truck', '🚚'], ['halle', '🏛️'], ['liefer', '🛵'], ['fabrik', '🏭'], ['kette', '🌍'], ['mond', '🚀']];
+          let li = 0, ri = 0;
+          extras.forEach(([id, ch], i) => {
+            if (!s.owned(id)) return;
+            const left = i % 2 === 0, idx = left ? li++ : ri++;
+            const x = left ? sx - 30 * k - idx * 30 * k : sx + sw + 30 * k + idx * 30 * k;
+            if (x < 12 || x > W - 12) return;
+            emoji(c, ch, x, base - 16 * k - Math.abs(Math.sin(t * 3 + i)) * 4 * k, 24 * k);
+          });
+        }
+      };
+    }
+  }) };
+
+  // =====================================================================
+  // 2) FUCHSBAU – mit den Figuren aus Snake als Helfer
+  // =====================================================================
+  window.Fuchsbau = { mount: makeIdle({
+    id: 'fuchsbau',
+    bg: 'linear-gradient(#1f3b2a 0%, #2f5a3a 50%, #4a3220 100%)',
+    cardBg: '#2f5a3a',
+    moneyIcon: '🌰', unit: 'Vorräte', unitShort: 'Vorräte',
+    tabGens: 'Helfer & Bau',
+    tapText: 'Tippen = Fuchs sammelt',
+    offlineText: (g, t) => `Während du ${t} weg warst, haben deine Helfer gesammelt:<br><b style="font-size:22px">+${g} Vorräte</b>`,
+    gens: [
+      { id: 'beeren',  icon: '🫐', name: 'Beerenstrauch',          cost: 15,     prod: 0.5,    desc: 'Wächst direkt vor dem Bau' },
+      { id: 'lulu',    icon: '🏃‍♀️', name: 'Lulu läuft Botengänge', cost: 120,    prod: 4,      desc: 'Holt Vorräte aus dem ganzen Wald' },
+      { id: 'judith',  icon: '🐴', name: 'Judith bringt Karotten', cost: 1100,   prod: 30,     desc: 'Mit dem Pferd, gleich säckeweise' },
+      { id: 'matze',   icon: '🍳', name: 'Matze kocht ein',        cost: 12000,  prod: 220,    desc: 'Macht aus allem haltbare Vorräte' },
+      { id: 'chris',   icon: '🚵', name: 'Chris baut Wege',        cost: 130000, prod: 1600,   desc: 'Mountainbike-Trails zu neuen Plätzen' },
+      { id: 'jana',    icon: '🧜‍♀️', name: 'Jana fischt am Bach',   cost: 1.4e6,  prod: 12000,  desc: 'Muscheln und Fische aus dem Kocher' },
+      { id: 'winni',   icon: '💅', name: 'Winni handelt',          cost: 2e7,    prod: 95000,  desc: 'Tauscht Vorräte gegen noch mehr Vorräte' },
+      { id: 'domi',    icon: '🪩', name: 'Domi feiert Waldfeste',   cost: 3.3e8,  prod: 800000, desc: 'Alle Tiere bringen etwas mit' },
+      { id: 'hoehle',  icon: '🕳️', name: 'Riesen-Vorratshöhle',    cost: 5.1e9,  prod: 7e6,    desc: 'Platz für alles' },
+      { id: 'wald',    icon: '🌲', name: 'Eigener Wald',            cost: 7.5e10, prod: 6e7,    desc: 'Der ganze Wald gehört zum Fuchsbau' }
+    ],
+    upgrades: [
+      { id: 'f1', icon: '🐾', name: 'Flinke Pfoten',      cost: 100,    target: 'tap',    mult: 2, desc: 'Antippen bringt doppelt so viel', req: { total: 50 } },
+      { id: 'f2', icon: '💧', name: 'Gießkanne',          cost: 500,    target: 'beeren', mult: 2, desc: 'Beerensträucher ×2', req: { gen: 'beeren', n: 10 } },
+      { id: 'f3', icon: '👟', name: 'Neue Laufschuhe',    cost: 3000,   target: 'lulu',   mult: 2, desc: 'Lulu ×2', req: { gen: 'lulu', n: 10 } },
+      { id: 'f4', icon: '🦊', name: 'Fuchsschlau',        cost: 15000,  target: 'all',    mult: 1.5, desc: 'Alles ×1,5', req: { total: 8000 } },
+      { id: 'f5', icon: '🧺', name: 'Satteltaschen',      cost: 40000,  target: 'judith', mult: 2, desc: 'Judith ×2', req: { gen: 'judith', n: 10 } },
+      { id: 'f6', icon: '🗺️', name: 'Waldkarte',          cost: 250000, target: 'all',    mult: 2, desc: 'Alles ×2', req: { total: 150000 } },
+      { id: 'f7', icon: '🫙', name: 'Einmachgläser',      cost: 5e5,    target: 'matze',  mult: 2, desc: 'Matze ×2', req: { gen: 'matze', n: 10 } },
+      { id: 'f8', icon: '✨', name: 'Goldener Fuchsschwanz', cost: 1e6, target: 'tap',    mult: 5, desc: 'Antippen ×5', req: { total: 5e5 } },
+      { id: 'f9', icon: '🔧', name: 'Ersatzteile',        cost: 5e6,    target: 'chris',  mult: 2, desc: 'Chris ×2', req: { gen: 'chris', n: 10 } },
+      { id: 'f10', icon: '🌕', name: 'Vollmondnächte',    cost: 2.5e7,  target: 'all',    mult: 2, desc: 'Alles ×2', req: { total: 1e7 } },
+      { id: 'f11', icon: '🎣', name: 'Bessere Angel',     cost: 6e7,    target: 'jana',   mult: 2, desc: 'Jana ×2', req: { gen: 'jana', n: 10 } },
+      { id: 'f12', icon: '💎', name: 'Gute Kontakte',     cost: 8e8,    target: 'winni',  mult: 2, desc: 'Winni ×2', req: { gen: 'winni', n: 10 } },
+      { id: 'f13', icon: '👑', name: 'König des Waldes',  cost: 3e9,    target: 'all',    mult: 3, desc: 'Alles ×3', req: { total: 1e9 } },
+      { id: 'f14', icon: '🎶', name: 'Größere Boxen',     cost: 1.2e10, target: 'domi',   mult: 2, desc: 'Domi ×2', req: { gen: 'domi', n: 10 } }
+    ],
+    prestigeTab: 'Winter', prestigeIcon: '❄️', prestigeTitle: 'Winterschlaf', starName: 'Schneeflocken',
+    seasonWord: 'Saison', seasonWordPl: 'Jahre',
+    prestigeText: 'Halte Winterschlaf: Vorräte und Helfer starten im Frühling neu, aber du behältst Schneeflocken. Jede Schneeflocke bringt dauerhaft +10 % auf alles.',
+    prestigeButton: '❄️ Winterschlaf halten',
+    prestigeConfirm: st => 'Winterschlaf halten? Vorräte, Helfer und Verbesserungen starten neu – du bekommst ' + st + ' Schneeflocken.',
+    prestigeDone: 'Frühling!',
+    scene() {
+      const leaves = [];
+      for (let i = 0; i < 18; i++) leaves.push({ x: Math.random(), y: Math.random(), v: 10 + Math.random() * 18, ph: Math.random() * 6 });
+      let hop = 0;
+      return {
+        onTap() { hop = 1; },
+        draw(c, W, H, t, s) {
+          c.clearRect(0, 0, W, H);
+          const cx = W / 2, base = H * 0.9, k = Math.min(W / 360, H / 230);
+          // Bäume im Hintergrund
+          for (let i = 0; i < 7; i++) {
+            const x = (i + 0.5) * W / 7 + Math.sin(i * 3) * 10, h = (90 + (i * 37) % 60) * k;
+            c.fillStyle = '#4a3220'; c.fillRect(x - 4 * k, base - h * 0.45, 8 * k, h * 0.45);
+            c.fillStyle = i % 2 ? '#2f6b3f' : '#3a7d4a';
+            c.beginPath(); c.moveTo(x, base - h); c.lineTo(x - 26 * k, base - h * 0.35); c.lineTo(x + 26 * k, base - h * 0.35); c.closePath(); c.fill();
+          }
+          // Fallende Blätter
+          for (const l of leaves) {
+            const y = (l.y * H + t * l.v) % H, x = (l.x * W + Math.sin(t * 1.5 + l.ph) * 14 + W) % W;
+            c.fillStyle = ['#e2711d', '#c95f14', '#f2c94c'][Math.floor(l.ph) % 3];
+            c.beginPath(); c.ellipse(x, y, 4, 2, t + l.ph, 0, Math.PI * 2); c.fill();
+          }
+          // Erdhügel mit Bau-Eingang
+          c.fillStyle = '#6b4528'; c.beginPath(); c.ellipse(cx, base, 150 * k, 70 * k, 0, Math.PI, 0); c.fill();
+          c.fillStyle = '#5ccf5c'; c.beginPath(); c.ellipse(cx, base - 2, 150 * k, 70 * k, 0, Math.PI * 1.05, Math.PI * 1.95); c.lineWidth = 6 * k; c.strokeStyle = '#4caf50'; c.stroke();
+          c.fillStyle = '#2a190c'; c.beginPath(); c.ellipse(cx - 40 * k, base, 26 * k, 22 * k, 0, Math.PI, 0); c.fill();
+          // Vorräte-Haufen wächst mit den Helfern
+          const pile = Math.min(6, Math.floor(Math.log10(1 + s.owned('beeren') + s.owned('lulu') * 3 + s.owned('judith') * 6) * 2));
+          for (let i = 0; i < pile; i++) emoji(c, ['🌰', '🍄', '🫐', '🥕', '🧀', '🍎'][i], cx + 62 * k + (i % 3) * 14 * k, base - 10 * k - Math.floor(i / 3) * 12 * k, 15 * k);
+          // Fuchs (sitzt vor dem Bau, hüpft beim Tippen)
+          hop = Math.max(0, hop - 0.06);
+          const fy = base - 4 * k - Math.sin(hop * Math.PI) * 18 * k, fx = cx + 10 * k;
+          c.save(); c.translate(fx, fy); c.scale(1.6 * k, 1.6 * k);
+          const wag = Math.sin(t * 4) * 3;
+          c.fillStyle = '#d9641e'; c.beginPath(); c.moveTo(-10, -8); c.quadraticCurveTo(-26, -14 + wag, -30, -4 + wag); c.quadraticCurveTo(-20, 0, -8, -2); c.fill();
+          c.fillStyle = '#fbf3e6'; c.beginPath(); c.ellipse(-28, -6 + wag, 4, 3, 0, 0, Math.PI * 2); c.fill();
+          c.fillStyle = '#e2711d'; c.beginPath(); c.ellipse(0, -10, 11, 12, 0, 0, Math.PI * 2); c.fill();     // Körper sitzend
+          c.fillStyle = '#f8efe0'; c.beginPath(); c.ellipse(3, -6, 6, 7, 0, 0, Math.PI * 2); c.fill();
+          c.fillStyle = '#3b2412'; c.fillRect(-4, -2, 3, 3); c.fillRect(4, -2, 3, 3);                           // Pfoten
+          c.fillStyle = '#e2711d'; c.beginPath(); c.moveTo(-2, -22); c.lineTo(6, -30); c.lineTo(16, -22); c.lineTo(6, -16); c.closePath(); c.fill();   // Kopf
+          c.fillStyle = '#f8efe0'; c.beginPath(); c.moveTo(6, -18); c.lineTo(16, -22); c.lineTo(6, -16); c.closePath(); c.fill();
+          c.fillStyle = '#e2711d'; c.beginPath(); c.moveTo(0, -26); c.lineTo(1, -35); c.lineTo(5, -28); c.closePath(); c.fill();
+          c.beginPath(); c.moveTo(6, -28); c.lineTo(9, -36); c.lineTo(11, -27); c.closePath(); c.fill();
+          c.fillStyle = '#111'; c.beginPath(); c.arc(16, -22, 1.3, 0, Math.PI * 2); c.fill(); c.beginPath(); c.arc(8, -24, 1.1, 0, Math.PI * 2); c.fill();
+          c.restore();
+          // Helfer erscheinen rund um den Bau
+          const helpers = [['lulu', '🏃‍♀️'], ['judith', '🐴'], ['matze', '🍳'], ['chris', '🚵'], ['jana', '🧜‍♀️'], ['winni', '💅'], ['domi', '🪩'], ['hoehle', '🕳️'], ['wald', '🌲']];
+          let n = 0;
+          helpers.forEach(([id, ch], i) => {
+            if (!s.owned(id)) return;
+            const left = n % 2 === 0, idx = Math.floor(n / 2); n++;
+            const x = left ? cx - 110 * k - idx * 34 * k : cx + 120 * k + idx * 34 * k;
+            if (x < 14 || x > W - 14) return;
+            emoji(c, ch, x, base - 18 * k - Math.abs(Math.sin(t * 3 + i)) * 5 * k, 24 * k);
+          });
+        }
+      };
+    }
+  }) };
+})();
+
+</script>
+
 <!-- ===================== MENÜ / STEUERUNG / RANGLISTE ===================== -->
 <script>
 (function () {
@@ -5374,6 +5921,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     { id: 'runner',    name: 'Aalen läuft', desc: 'Laufen, springen, Edelsteine sammeln',   mod: () => window.AalenLaeuft },
     { id: 'blockfall', name: 'Blockfall',   desc: 'Blöcke stapeln, Reihen füllen',          mod: () => window.Blockfall },
     { id: 'chess',     name: 'Schach',      desc: 'Gegen den Computer, drei Stufen',        mod: () => window.Chess, sum: true },
+    { id: 'suppe',     name: 'Suppenküche Aalen', desc: 'Idle: vom Suppentopf zum Suppen-Imperium', mod: () => window.SuppenkuecheAalen, noRank: true },
+    { id: 'fuchsbau',  name: 'Fuchsbau',    desc: 'Idle: der Fuchs und seine Helfer sammeln Vorräte', mod: () => window.Fuchsbau, noRank: true },
   ];
 
   const store = {
@@ -5577,7 +6126,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     stage.classList.toggle('framed', !!g.frame);
     bar.classList.toggle('framed', !!g.frame);
     // Snake hat seine eigene Ranglisten-Ansicht nach dem Spiel
-    $('rank').style.display = g.frame ? 'none' : '';
+    $('rank').style.display = (g.frame || g.noRank) ? 'none' : '';
     back.classList.toggle('snake', !!g.frame);
     currentId = id;
     current = g.frame ? mountSnake(stage) : g.mod().mount(stage, { onGameOver: score => onGameOver(id, score), playerName });
