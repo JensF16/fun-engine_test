@@ -6614,8 +6614,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   const GAMES = [
     { id: 'snake',     name: 'Snake',       desc: 'Äpfel fressen, Schlange wachsen lassen', frame: true },
     { id: 'runner',    name: 'Aalen läuft', desc: 'Laufen, springen, Edelsteine sammeln',   mod: () => window.AalenLaeuft },
-    { id: 'blockfall', name: 'Blockfall',   desc: 'Blöcke stapeln, Reihen füllen',          mod: () => window.Blockfall },
-    { id: 'chess',     name: 'Schach',      desc: 'Gegen den Computer, drei Stufen',        mod: () => window.Chess, sum: true },
+    { id: 'blockfall', name: 'Blockfall',   desc: 'Blöcke stapeln, Reihen füllen',          mod: () => window.Blockfall, disabled: true },   // vorerst nicht spielbar
+    { id: 'chess',     name: 'Schach',      desc: 'Gegen den Computer, drei Stufen',        mod: () => window.Chess, sum: true, disabled: true },   // vorerst nicht spielbar
     { id: 'suppe',     name: 'Suppenküche Aalen', desc: 'Weihnachtsmarkt-Stand: schneiden, kochen, schöpfen, kassieren', mod: () => window.SuppenkuecheAalen },
     { id: 'fuchsbau',  name: 'Fuchsbau',    desc: 'Idle: der Fuchs und seine Helfer sammeln Vorräte', mod: () => window.Fuchsbau, noRank: true, disabled: true },   // vorerst nicht spielbar
   ];
