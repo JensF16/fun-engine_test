@@ -5359,11 +5359,713 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 })();
 </script>
 
-<!-- ===================== SPIEL 5 + 6: IDLE (Suppenküche Aalen, Fuchsbau) ===================== -->
+<!-- ===================== SPIEL 5: SUPPENKÜCHE AALEN ===================== -->
 <script>
 /* ==========================================================
-   IDLE-SPIELE – gemeinsames Grundgerüst + Suppenküche Aalen + Fuchsbau
-   SuppenkuecheAalen.mount / Fuchsbau.mount(container, opts) -> { destroy(), setPaused(v) }
+   SUPPENKÜCHE AALEN – Weihnachtsmarkt-Stand in Vogelperspektive
+   Figur läuft zwischen den Stationen: schneiden → kochen → schöpfen → servieren → kassieren.
+   Markttage, Ausbauten, Helfer (Idle) und Offline-Gewinn.
+   SuppenkuecheAalen.mount(container, { onGameOver(tagesumsatz) }) -> { destroy(), setPaused(v) }
+   ========================================================== */
+(function () {
+  'use strict';
+
+  const WW = 360, WH = 640;                    // Spielwelt (Hochformat)
+  const DAY_LEN = 150;                         // Sekunden pro Markttag
+  const OFFLINE_CAP = 8 * 3600;
+  const SAVE_KEY = 'fun-engine.soup.v1';
+
+  // ---------- Suppen ----------
+  const SOUPS = {
+    kuerbis: { name: 'Kürbissuppe', icon: '🎃', price: 4,  cut: 3.2, cook: 7,  color: '#f08a24', lock: 0 },
+    linsen:  { name: 'Linsensuppe', icon: '🫘', price: 5.5, cut: 3.8, cook: 8,  color: '#8a5a2b', lock: 1 },
+    gulasch: { name: 'Gulasch',     icon: '🥩', price: 7.5, cut: 4.5, cook: 10, color: '#a8321e', lock: 2 }
+  };
+  const SOUP_IDS = Object.keys(SOUPS);
+
+  // ---------- Ausbauten ----------
+  const UPGRADES = [
+    { id: 'knife',  icon: '🔪', name: 'Schärferes Messer',   max: 3, cost: [40, 160, 600],    desc: l => 'Schneiden ' + [0, 30, 50, 65][l] + ' % schneller' },
+    { id: 'pot',    icon: '🍲', name: 'Größerer Topf',       max: 3, cost: [60, 240, 900],    desc: l => (3 + l) + ' Portionen pro Topf' },
+    { id: 'shoes',  icon: '👟', name: 'Flinke Schuhe',       max: 2, cost: [50, 300],         desc: l => 'Laufen ' + [0, 30, 60][l] + ' % schneller' },
+    { id: 'tray',   icon: '🍽️', name: 'Tablett',             max: 2, cost: [120, 500],        desc: l => (1 + l) + ' Schale(n) auf einmal tragen' },
+    { id: 'stove2', icon: '🔥', name: 'Zweite Herdplatte',   max: 1, cost: [250],             desc: l => l ? 'Zwei Töpfe gleichzeitig' : 'Nur ein Topf' },
+    { id: 'linsen', icon: '🫘', name: 'Rezept: Linsensuppe', max: 1, cost: [180],             desc: l => l ? 'Auf der Karte (5,50 €)' : 'Neue Suppe für 5,50 €' },
+    { id: 'gulasch',icon: '🥩', name: 'Rezept: Gulasch',     max: 1, cost: [700],             desc: l => l ? 'Auf der Karte (7,50 €)' : 'Neue Suppe für 7,50 €' },
+    { id: 'deko',   icon: '✨', name: 'Deko & Lichter',      max: 4, cost: [80, 260, 800, 2400], desc: l => 'Mehr Kundschaft, mehr Geduld (Stufe ' + l + ')' },
+    { id: 'hCut',   icon: '🧑‍🍳', name: 'Helfer: Schnippeln & Kochen', max: 1, cost: [1200], helper: true, desc: l => l ? 'Schneidet und füllt leere Töpfe' : 'Schneidet und füllt leere Töpfe von selbst' },
+    { id: 'hServe', icon: '🥣', name: 'Helfer: Schöpfen & Servieren', max: 1, cost: [1800], helper: true, desc: l => l ? 'Bedient wartende Kundschaft' : 'Bedient wartende Kundschaft von selbst' },
+    { id: 'hCash',  icon: '💶', name: 'Helfer: Kasse',       max: 1, cost: [900], helper: true, desc: l => l ? 'Kassiert von selbst' : 'Kassiert von selbst' }
+  ];
+
+  const CSS = `
+  .sk-root{position:absolute;inset:0;background:#1c2a3a;overflow:hidden;user-select:none;-webkit-user-select:none;
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff}
+  .sk-root canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  .sk-ov{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:14px;background:rgba(10,16,28,.62)}
+  .sk-ov[hidden]{display:none}
+  .sk-card{width:min(360px,94vw);max-height:calc(100dvh - 40px);overflow-y:auto;box-sizing:border-box;padding:18px;border-radius:18px;
+    background:#24405c;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+  .sk-card h2{margin:0 0 8px;font-size:22px;text-align:center}
+  .sk-card p{margin:6px 0;font-size:14px;line-height:1.45;color:#e3eef8}
+  .sk-card ol{margin:6px 0 4px;padding-left:22px;font-size:14px;line-height:1.55;color:#e3eef8}
+  .sk-btn{display:block;width:100%;margin-top:10px;padding:12px;border:0;border-radius:12px;background:#ffd84a;color:#3a2a00;
+    font:700 15px system-ui,sans-serif;cursor:pointer}
+  .sk-btn.sec{background:rgba(255,255,255,.15);color:#fff}
+  .sk-stats{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:8px 0;font-size:15px}
+  .sk-stats b{text-align:right}
+  .sk-shop{display:flex;flex-direction:column;gap:7px;margin-top:6px}
+  .sk-it{display:flex;align-items:center;gap:10px;padding:9px;border-radius:12px;background:rgba(255,255,255,.08);cursor:pointer}
+  .sk-it.can{background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1.5px rgba(255,216,74,.7)}
+  .sk-it.no,.sk-it.max{opacity:.55;cursor:default}
+  .sk-ic{width:40px;height:40px;flex:none;border-radius:10px;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;
+    font-size:22px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+  .sk-tx{flex:1;min-width:0}.sk-tx b{display:block;font-size:14px}.sk-tx small{display:block;font-size:12px;opacity:.8}
+  .sk-pr{flex:none;font-weight:700;color:#ffd84a;font-size:14px;text-align:right}
+  .sk-money{text-align:center;font-size:18px;font-weight:800;margin-bottom:4px}`;
+
+  function mount(container, opts) {
+    opts = opts || {};
+    const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
+    const root = document.createElement('div'); root.className = 'sk-root';
+    root.innerHTML = '<canvas></canvas><div class="sk-ov" hidden><div class="sk-card"></div></div>';
+    container.appendChild(root);
+    const cv = root.querySelector('canvas'), ctx = cv.getContext('2d');
+    const ov = root.querySelector('.sk-ov'), card = root.querySelector('.sk-card');
+
+    // ---------- Speicherstand ----------
+    const fresh = () => ({ money: 0, day: 1, lv: {}, best: 0, total: 0, served: 0, last: Date.now() });
+    let S;
+    try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || {}); } catch (e) { S = fresh(); }
+    const save = () => { S.last = Date.now(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} };
+    const lv = id => S.lv[id] || 0;
+
+    // abgeleitete Werte aus den Ausbauten
+    const cutTime = soup => SOUPS[soup].cut * [1, 0.7, 0.5, 0.35][lv('knife')];
+    const potSize = () => 3 + lv('pot');
+    const speed = () => 115 * [1, 1.3, 1.6][lv('shoes')];
+    const carryMax = () => 1 + lv('tray');
+    const potCount = () => 1 + lv('stove2');
+    const unlockedSoups = () => SOUP_IDS.filter(id => id === 'kuerbis' || lv(id) > 0);
+    const spawnEvery = () => Math.max(3.2, 7.5 - lv('deko') * 0.9 - Math.min(S.day - 1, 8) * 0.15);
+    const patience = () => 30 + lv('deko') * 4;
+    const allHelpers = () => lv('hCut') && lv('hServe') && lv('hCash');
+
+    // Wie viel verdient der Stand pro Minute ganz von allein? (für den Offline-Gewinn)
+    function idleRatePerMin() {
+      if (!allHelpers()) return 0;
+      const soups = unlockedSoups();
+      const avgPrice = soups.reduce((s, id) => s + SOUPS[id].price, 0) / soups.length;
+      const avgCycle = soups.reduce((s, id) => s + cutTime(id) * 1.4 + SOUPS[id].cook, 0) / soups.length;
+      const portionsPerMin = potCount() * potSize() * 60 / avgCycle;
+      const customersPerMin = 60 / spawnEvery();
+      return Math.min(portionsPerMin, customersPerMin) * avgPrice * 0.2;   // ohne dich etwas langsamer
+    }
+
+    // ---------- Weltobjekte ----------
+    const CRATES = SOUP_IDS.map((id, i) => ({ soup: id, x: 18 + i * 46, y: 84, w: 40, h: 34 }));
+    const BOARD = { x: 18, y: 124, w: 132, h: 44, spot: { x: 84, y: 196 } };
+    const STOVE = { x: 172, y: 78, w: 172, h: 98 };
+    const POTS = [
+      { cx: 214, cy: 127, spot: { x: 214, y: 204 } },
+      { cx: 300, cy: 127, spot: { x: 300, y: 204 } }
+    ];
+    const KASSE = { x: 16, y: 352, w: 82, h: 62, spot: { x: 128, y: 392 } };
+    const COUNTER_Y = 430;
+    const SLOTS = [150, 205, 260, 315];
+    const CUST_Y = 548;
+
+    // ---------- Laufzeit-Zustand ----------
+    let phase = 'intro';                // intro | day | summary | shop
+    let dayT = 0, spawnT = 0, today = { earned: 0, served: 0, missed: 0 };
+    const P = { x: 180, y: 300, tx: 180, ty: 300, dir: 1, walk: 0, carry: [], task: null, work: 0 };
+    let board = { soup: null, prog: 0 };
+    let pots = [0, 1].map(() => ({ st: 'empty', soup: null, t: 0, portions: 0, readyT: 0, clean: 0 }));
+    let cash = 0, cashShow = 0;
+    let customers = [], pops = [], toasts = [];
+    const helpers = { cut: { t: 0 }, serve: { t: 0 }, cash: { t: 0 } };
+    let time = 0;
+
+    function resetDay() {
+      dayT = DAY_LEN; spawnT = 1.5; today = { earned: 0, served: 0, missed: 0 };
+      customers = []; pops = []; toasts = []; cash = 0;
+      P.x = 180; P.y = 300; P.tx = 180; P.ty = 300; P.carry = []; P.task = null; P.work = 0;
+      board = { soup: null, prog: 0 };
+      pots = [0, 1].map(() => ({ st: 'empty', soup: null, t: 0, portions: 0, readyT: 0, clean: 0 }));
+    }
+
+    // ---------- Hilfen ----------
+    const fmtEur = n => n.toLocaleString('de-DE', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' €';
+    function toast(text, x, y) { toasts.push({ text, x: x == null ? P.x : x, y: y == null ? P.y - 46 : y, t: 0 }); }
+    function pop(text, x, y, color) { pops.push({ text, x, y, t: 0, color: color || '#ffd84a' }); }
+
+    // ---------- Aktionen der Figur ----------
+    function goTo(task, spot) {
+      P.task = task; P.tx = spot.x; P.ty = spot.y; P.work = 0;
+    }
+    function atTarget() { return Math.hypot(P.x - P.tx, P.y - P.ty) < 2; }
+
+    function onArrive(task) {
+      if (task.type === 'cut') {
+        if (P.carry.length) { toast('Hände voll!'); P.task = null; return; }
+        if (board.soup && board.soup !== task.soup && board.prog > 0) board.prog = 0;   // andere Zutat: neu anfangen
+        board.soup = task.soup;
+        task.working = true;                                                           // Schneiden läuft in update()
+      } else if (task.type === 'pot') {
+        const pt = pots[task.i];
+        const ch = P.carry[0];
+        if (pt.st === 'burnt') { task.working = true; return; }                        // putzen
+        if (ch && ch.kind === 'chopped') {
+          if (pt.st !== 'empty') { toast('Topf ist nicht leer'); P.task = null; return; }
+          P.carry = []; pt.st = 'cooking'; pt.soup = ch.soup; pt.t = 0;
+          pop('Kocht!', POTS[task.i].cx, POTS[task.i].cy - 40, '#fff');
+        } else if (pt.st === 'ready') {
+          if (P.carry.some(c => c.kind !== 'bowl')) { toast('Hände voll!'); }
+          else if (P.carry.length >= carryMax()) { toast(carryMax() > 1 ? 'Tablett ist voll' : 'Du trägst schon eine Schale'); }
+          else {
+            while (pt.portions > 0 && P.carry.length < carryMax()) { P.carry.push({ kind: 'bowl', soup: pt.soup }); pt.portions--; }
+            if (pt.portions <= 0) { pt.st = 'empty'; pt.soup = null; }
+          }
+        } else if (pt.st === 'cooking') toast('Kocht noch …');
+        else toast(P.carry.length ? 'Erst Zutaten schneiden!' : 'Topf ist leer – erst schneiden');
+        P.task = null;
+      } else if (task.type === 'serve') {
+        const c = customers.find(c => c.id === task.cid && c.st === 'wait');
+        if (!c) { P.task = null; return; }
+        const bi = P.carry.findIndex(b => b.kind === 'bowl' && b.soup === c.soup);
+        if (bi < 0) { toast(P.carry.some(b => b.kind === 'bowl') ? 'Falsche Suppe – bestellt: ' + SOUPS[c.soup].icon : 'Keine Suppe dabei'); P.task = null; return; }
+        P.carry.splice(bi, 1);
+        serveCustomer(c, false);
+        P.task = null;
+      } else if (task.type === 'cash') {
+        if (cash > 0) { collectCash(false); } else toast('Kasse ist leer');
+        P.task = null;
+      }
+    }
+
+    function serveCustomer(c, byHelper) {
+      const soup = SOUPS[c.soup];
+      const tipShare = Math.max(0, c.pat / c.maxPat) * 0.5;
+      const amount = Math.round(soup.price * (1 + tipShare) * 10) / 10;
+      c.st = 'happy'; c.leaveT = 0; c.paid = amount;
+      cash += amount; today.served++; S.served++;
+      pop('+' + fmtEur(amount), c.x, CUST_Y - 52);
+      if (!byHelper && tipShare > 0.3) pop('Trinkgeld!', c.x, CUST_Y - 70, '#9ff3e6');
+    }
+    function collectCash(byHelper) {
+      if (cash <= 0) return;
+      S.money += cash; today.earned += cash; S.total += cash;
+      pop('+' + fmtEur(cash), KASSE.x + KASSE.w / 2, KASSE.y - 10);
+      cash = 0;
+    }
+
+    // ---------- Antippen ----------
+    let scale = 1, ox = 0, oy = 0, dpr = 1, W = 0, H = 0;
+    function resize() {
+      const r = root.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2); W = r.width; H = r.height;
+      cv.width = Math.max(1, Math.round(W * dpr)); cv.height = Math.max(1, Math.round(H * dpr));
+      scale = Math.min(W / WW, H / WH); ox = (W - WW * scale) / 2; oy = (H - WH * scale) / 2;
+    }
+    const ro = new ResizeObserver(resize); ro.observe(root); resize();
+
+    const inRect = (x, y, r, pad) => x >= r.x - (pad || 0) && x <= r.x + r.w + (pad || 0) && y >= r.y - (pad || 0) && y <= r.y + r.h + (pad || 0);
+    function onTap(e) {
+      if (phase !== 'day' || paused) return;
+      const r = cv.getBoundingClientRect();
+      const x = (e.clientX - r.left - ox) / scale, y = (e.clientY - r.top - oy) / scale;
+      // Kunden
+      for (const c of customers) {
+        if (c.st === 'wait' && Math.abs(x - c.x) < 26 && y > CUST_Y - 70 && y < CUST_Y + 30) {
+          goTo({ type: 'serve', cid: c.id }, { x: c.x, y: COUNTER_Y - 22 }); return;
+        }
+      }
+      // Töpfe
+      for (let i = 0; i < potCount(); i++) {
+        if (Math.hypot(x - POTS[i].cx, y - POTS[i].cy) < 40) { goTo({ type: 'pot', i }, POTS[i].spot); return; }
+      }
+      if (inRect(x, y, STOVE) && potCount() < 2 && x > 258) { toast('Zweite Herdplatte im Ausbau-Shop', 300, 190); return; }
+      // Kisten
+      for (const cr of CRATES) {
+        if (inRect(x, y, cr, 3)) {
+          if (!unlockedSoups().includes(cr.soup)) { toast('Rezept im Ausbau-Shop freischalten', cr.x + 20, cr.y + 50); return; }
+          if (P.task && P.task.type === 'cut' && P.task.soup === cr.soup && P.task.working) { board.prog += 0.06; return; }
+          goTo({ type: 'cut', soup: cr.soup }, BOARD.spot); return;
+        }
+      }
+      // Schneidebrett (schneidet die zuletzt gewählte Zutat, Antippen beschleunigt)
+      if (inRect(x, y, BOARD, 6)) {
+        if (P.task && P.task.type === 'cut' && P.task.working) { board.prog += 0.06; return; }
+        goTo({ type: 'cut', soup: board.soup || unlockedSoups()[0] }, BOARD.spot); return;
+      }
+      // Kasse
+      if (inRect(x, y, KASSE, 8)) { goTo({ type: 'cash' }, KASSE.spot); return; }
+      // sonst einfach dorthin laufen (innerhalb der Küche)
+      if (y > 70 && y < COUNTER_Y - 10) { P.task = null; P.tx = Math.max(20, Math.min(340, x)); P.ty = Math.max(190, Math.min(COUNTER_Y - 20, y)); }
+    }
+    cv.addEventListener('pointerdown', e => { e.preventDefault(); onTap(e); });
+
+    // ---------- Update ----------
+    function update(dt) {
+      time += dt;
+      for (const p of pops) p.t += dt; pops = pops.filter(p => p.t < 1.1);
+      for (const t of toasts) t.t += dt; toasts = toasts.filter(t => t.t < 1.6);
+      cashShow += (cash - cashShow) * Math.min(1, dt * 8);
+      if (phase !== 'day') return;
+
+      // Figur laufen lassen
+      const dx = P.tx - P.x, dy = P.ty - P.y, d = Math.hypot(dx, dy);
+      if (d > 1.5) {
+        const st = Math.min(d, speed() * dt);
+        P.x += dx / d * st; P.y += dy / d * st; P.walk += dt;
+        if (Math.abs(dx) > 2) P.dir = dx > 0 ? 1 : -1;
+        if (Math.hypot(P.tx - P.x, P.ty - P.y) < 1.5 && P.task && !P.task.arrived) { P.task.arrived = true; onArrive(P.task); }
+      } else if (P.task && !P.task.arrived) { P.task.arrived = true; onArrive(P.task); }
+
+      // Arbeiten an der Station
+      if (P.task && P.task.working && atTarget()) {
+        if (P.task.type === 'cut') {
+          board.prog += dt / cutTime(board.soup);
+          if (board.prog >= 1) {
+            P.carry = [{ kind: 'chopped', soup: board.soup }]; board.prog = 0;
+            pop('Geschnitten!', BOARD.x + BOARD.w / 2, BOARD.y - 6, '#fff');
+            P.task = null;
+          }
+        } else if (P.task.type === 'pot') {
+          const pt = pots[P.task.i];
+          pt.clean += dt;
+          if (pt.clean >= 1.6) { pt.st = 'empty'; pt.soup = null; pt.clean = 0; P.task = null; toast('Wieder sauber'); }
+        }
+      }
+
+      // Töpfe
+      for (let i = 0; i < potCount(); i++) {
+        const pt = pots[i];
+        if (pt.st === 'cooking') { pt.t += dt; if (pt.t >= SOUPS[pt.soup].cook) { pt.st = 'ready'; pt.portions = potSize(); pt.readyT = 0; pop('Fertig!', POTS[i].cx, POTS[i].cy - 44, '#9ff3e6'); } }
+        else if (pt.st === 'ready') { pt.readyT += dt; if (pt.readyT > 28) { pt.st = 'burnt'; pt.portions = 0; pop('Angebrannt!', POTS[i].cx, POTS[i].cy - 44, '#ff7a5c'); } }
+      }
+
+      // Kundschaft
+      dayT -= dt;
+      spawnT -= dt;
+      if (dayT > 8 && spawnT <= 0) {
+        spawnT = spawnEvery() * (0.75 + Math.random() * 0.5);
+        const free = SLOTS.findIndex((x, i) => !customers.some(c => c.slot === i && c.st !== 'gone'));
+        if (free >= 0) {
+          const soups = unlockedSoups();
+          customers.push({ id: Math.random(), slot: free, x: free < 2 ? -30 : WW + 30, tx: SLOTS[free], soup: soups[Math.floor(Math.random() * soups.length)],
+            pat: patience(), maxPat: patience(), st: 'come', look: Math.floor(Math.random() * 6), leaveT: 0 });
+        }
+      }
+      for (const c of customers) {
+        if (c.st === 'come') { c.x += Math.sign(c.tx - c.x) * Math.min(Math.abs(c.tx - c.x), 90 * dt); if (Math.abs(c.tx - c.x) < 1) c.st = 'wait'; }
+        else if (c.st === 'wait') {
+          c.pat -= dt;
+          if (c.pat <= 0) { c.st = 'angry'; c.leaveT = 0; today.missed++; pop('😠', c.x, CUST_Y - 56, '#fff'); }
+        } else if (c.st === 'happy' || c.st === 'angry') {
+          c.leaveT += dt;
+          if (c.leaveT > 0.6) { c.x += (c.slot < 2 ? -1 : 1) * 110 * dt; if (c.x < -40 || c.x > WW + 40) c.st = 'gone'; }
+        }
+      }
+      customers = customers.filter(c => c.st !== 'gone');
+
+      // Helfer (Idle-Teil)
+      if (lv('hCut')) {
+        const empty = pots.findIndex((pt, i) => i < potCount() && pt.st === 'empty');
+        if (empty >= 0) {
+          helpers.cut.t += dt;
+          // Was bestellen die Gäste, das gerade in keinem Topf ist? Sonst die seltenste Suppe kochen.
+          const soups = unlockedSoups();
+          const inPots = id => pots.filter((pt, i) => i < potCount() && pt.soup === id && pt.st !== 'burnt').length;
+          const missing = customers.filter(c => c.st === 'wait' || c.st === 'come').map(c => c.soup).find(id => !inPots(id));
+          const soup = missing || soups.slice().sort((a, b) => inPots(a) - inPots(b))[0];
+          helpers.cut.soup = soup;
+          if (helpers.cut.t >= cutTime(soup) * 1.4) { helpers.cut.t = 0; const pt = pots[empty]; pt.st = 'cooking'; pt.soup = soup; pt.t = 0; }
+        } else helpers.cut.t = 0;
+        pots.forEach((pt, i) => { if (i < potCount() && pt.st === 'burnt') { pt.clean += dt; if (pt.clean > 3) { pt.st = 'empty'; pt.clean = 0; } } });
+      }
+      if (lv('hServe')) {
+        helpers.serve.t += dt;
+        if (helpers.serve.t >= 2.2) {
+          const c = customers.find(c => c.st === 'wait' && pots.some((pt, i) => i < potCount() && pt.st === 'ready' && pt.soup === c.soup));
+          if (c) {
+            helpers.serve.t = 0;
+            const i = pots.findIndex((pt, i) => i < potCount() && pt.st === 'ready' && pt.soup === c.soup);
+            pots[i].portions--; if (pots[i].portions <= 0) { pots[i].st = 'empty'; pots[i].soup = null; }
+            serveCustomer(c, true);
+          }
+        }
+      }
+      if (lv('hCash')) { helpers.cash.t += dt; if (helpers.cash.t >= 3 && cash > 0) { helpers.cash.t = 0; collectCash(true); } }
+
+      if (dayT <= 0) endDay();
+    }
+
+    function endDay() {
+      collectCash(true);                       // Rest aus der Kasse am Abend
+      phase = 'summary';
+      const earned = Math.round(today.earned * 10) / 10;
+      const record = earned > S.best;
+      if (record) S.best = earned;
+      S.day++; save();
+      if (earned > 0 && typeof opts.onGameOver === 'function') { try { opts.onGameOver(Math.round(earned)); } catch (e) { console.error(e); } }
+      card.innerHTML = `<h2>🌙 Markttag ${S.day - 1} vorbei</h2>
+        <div class="sk-stats"><span>Umsatz heute</span><b>${fmtEur(earned)}${record ? ' 🏆' : ''}</b>
+        <span>Bediente Gäste</span><b>${today.served}</b><span>Verpasste Gäste</span><b>${today.missed}</b>
+        <span>Kassenstand</span><b>${fmtEur(S.money)}</b></div>
+        ${record ? '<p style="text-align:center">Neuer Tagesrekord!</p>' : ''}
+        <button class="sk-btn" data-a="shop">🛒 Ausbauen & Helfer</button>
+        <button class="sk-btn sec" data-a="next">▶ Tag ${S.day} starten</button>`;
+      card.querySelector('[data-a=shop]').onclick = showShop;
+      card.querySelector('[data-a=next]').onclick = startDay;
+      ov.hidden = false;
+    }
+
+    function startDay() { resetDay(); phase = 'day'; ov.hidden = true; }
+
+    function showShop() {
+      phase = 'shop';
+      const render = () => {
+        card.innerHTML = `<h2>🛒 Ausbauen</h2><div class="sk-money">💶 ${fmtEur(S.money)}</div>
+          <p style="text-align:center;font-size:12px;margin-top:0">Mit allen drei Helfern läuft der Stand auch, wenn du nicht spielst.</p>
+          <div class="sk-shop"></div><button class="sk-btn" data-a="next">▶ Tag ${S.day} starten</button>`;
+        const list = card.querySelector('.sk-shop');
+        UPGRADES.forEach(u => {
+          const l = lv(u.id), maxed = l >= u.max, cost = maxed ? 0 : u.cost[l], can = !maxed && S.money >= cost;
+          const el = document.createElement('div');
+          el.className = 'sk-it ' + (maxed ? 'max' : can ? 'can' : 'no');
+          el.innerHTML = `<div class="sk-ic">${u.icon}</div><div class="sk-tx"><b>${u.name}${u.max > 1 ? ' (' + l + '/' + u.max + ')' : ''}</b><small>${u.desc(maxed ? l : l + (u.helper || u.max === 1 ? 0 : 1))}</small></div>
+            <div class="sk-pr">${maxed ? '✓' : fmtEur(cost)}</div>`;
+          if (can) el.onclick = () => { S.money -= cost; S.lv[u.id] = l + 1; save(); render(); };
+          list.appendChild(el);
+        });
+        card.querySelector('[data-a=next]').onclick = startDay;
+      };
+      render(); ov.hidden = false;
+    }
+
+    function showIntro() {
+      const away = Math.min(OFFLINE_CAP, Math.max(0, (Date.now() - (S.last || Date.now())) / 1000));
+      const offline = away > 60 ? idleRatePerMin() * away / 60 : 0;
+      if (offline > 0) { S.money += offline; S.total += offline; save(); }
+      card.innerHTML = (offline > 0
+        ? `<h2>☕ Willkommen zurück!</h2><p style="text-align:center">Deine Helfer haben ohne dich weiterverkauft:<br><b style="font-size:22px;color:#ffd84a">+${fmtEur(Math.round(offline * 10) / 10)}</b></p>`
+        : `<h2>🍲 Suppenküche Aalen</h2>`) +
+        `<p>Dein Stand auf dem Weihnachtsmarkt. So geht's:</p>
+        <ol><li><b>Kiste</b> antippen → Zutaten <b>schneiden</b> (Brett antippen = schneller)</li>
+        <li><b>Topf</b> antippen → Zutaten hinein, Suppe <b>kocht</b></li>
+        <li>Fertigen Topf antippen → <b>schöpfen</b></li>
+        <li><b>Gast</b> antippen → Suppe <b>servieren</b></li>
+        <li><b>Kasse</b> antippen → <b>kassieren</b></li></ol>
+        <p>Schnell bedienen gibt Trinkgeld. Fertige Suppe brennt nach einer Weile an!</p>
+        <div class="sk-stats"><span>Tag</span><b>${S.day}</b><span>Kassenstand</span><b>${fmtEur(S.money)}</b><span>Bester Tag</span><b>${fmtEur(S.best)}</b></div>
+        <button class="sk-btn" data-a="next">▶ Markttag ${S.day} starten</button>
+        <button class="sk-btn sec" data-a="shop">🛒 Ausbauen & Helfer</button>`;
+      card.querySelector('[data-a=next]').onclick = startDay;
+      card.querySelector('[data-a=shop]').onclick = showShop;
+      ov.hidden = false;
+    }
+
+    // =====================================================================
+    // ZEICHNEN
+    // =====================================================================
+    const rr = (x, y, w, h, r) => { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); };
+    const circ = (x, y, r, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+    const ell = (x, y, rx, ry, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); };
+    function emo(ch, x, y, size) {
+      ctx.font = size + 'px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000'; ctx.fillText(ch, x, y);
+    }
+    function txt(t, x, y, size, col, align, weight) {
+      ctx.font = (weight || 700) + ' ' + size + 'px system-ui,-apple-system,"Segoe UI",sans-serif';
+      ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillText(t, x + 1, y + 1.2);
+      ctx.fillStyle = col; ctx.fillText(t, x, y);
+    }
+    function bar(x, y, w, h, f, col) {
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; rr(x, y, w, h, h / 2); ctx.fill();
+      ctx.fillStyle = col; rr(x, y, Math.max(h, w * Math.max(0, Math.min(1, f))), h, h / 2); ctx.fill();
+    }
+
+    // Snowflakes
+    const snow = []; for (let i = 0; i < 46; i++) snow.push({ x: Math.random() * WW, y: Math.random() * WH, s: 0.8 + Math.random() * 1.8, v: 8 + Math.random() * 14 });
+
+    function drawBackground() {
+      // Platz vor dem Stand: Kopfsteinpflaster mit Schnee
+      ctx.fillStyle = '#5d6b78'; ctx.fillRect(0, COUNTER_Y, WW, WH - COUNTER_Y);
+      for (let y = COUNTER_Y + 6; y < WH; y += 16) for (let x = ((y / 16) % 2) * 9; x < WW; x += 18) {
+        ctx.fillStyle = (x * 7 + y) % 3 ? '#6b7a87' : '#55626e'; rr(x, y, 15, 12, 3); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(255,255,255,.55)';
+      for (let i = 0; i < 18; i++) { const x = (i * 53) % WW, y = COUNTER_Y + 60 + (i * 37) % 120; ctx.beginPath(); ctx.ellipse(x, y, 14, 4, 0, 0, Math.PI * 2); ctx.fill(); }
+      // Küchenboden: Holzdielen
+      ctx.fillStyle = '#9a6a3e'; ctx.fillRect(0, 60, WW, COUNTER_Y - 60);
+      for (let x = 0; x < WW; x += 30) {
+        ctx.fillStyle = (x / 30) % 2 ? '#a57446' : '#93633a'; ctx.fillRect(x, 60, 29, COUNTER_Y - 60);
+        ctx.fillStyle = 'rgba(0,0,0,.12)'; ctx.fillRect(x + 29, 60, 1, COUNTER_Y - 60);
+        for (let y = 60 + (x % 90); y < COUNTER_Y; y += 90) ctx.fillRect(x, y, 29, 1);
+      }
+      // Rückwand + Markise (von oben gesehen)
+      for (let i = 0; i < 12; i++) { ctx.fillStyle = i % 2 ? '#f4f1ea' : '#c62828'; ctx.fillRect(i * 30, 0, 30, 60); }
+      ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(0, 54, WW, 6);
+    }
+
+    function drawStations() {
+      // Kisten mit Zutaten
+      for (const cr of CRATES) {
+        const open = unlockedSoups().includes(cr.soup);
+        ctx.fillStyle = '#6b4220'; rr(cr.x, cr.y, cr.w, cr.h, 4); ctx.fill();
+        ctx.fillStyle = '#8a5a2e'; rr(cr.x + 3, cr.y + 3, cr.w - 6, cr.h - 6, 3); ctx.fill();
+        ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(cr.x + 3, cr.y + cr.h / 2 - 1, cr.w - 6, 2);
+        ctx.globalAlpha = open ? 1 : 0.35; emo(SOUPS[cr.soup].icon, cr.x + cr.w / 2, cr.y + cr.h / 2, 20); ctx.globalAlpha = 1;
+        if (!open) emo('🔒', cr.x + cr.w - 6, cr.y + 6, 12);
+        if (board.soup === cr.soup && board.prog > 0) { ctx.strokeStyle = '#ffd84a'; ctx.lineWidth = 2; rr(cr.x, cr.y, cr.w, cr.h, 4); ctx.stroke(); }
+      }
+      // Schneidebrett-Tisch
+      ctx.fillStyle = '#c9a27a'; rr(BOARD.x, BOARD.y, BOARD.w, BOARD.h, 6); ctx.fill();
+      ctx.fillStyle = '#e8c79a'; rr(BOARD.x + 30, BOARD.y + 7, 72, 30, 5); ctx.fill();
+      const cutting = P.task && P.task.type === 'cut' && P.task.working && atTarget();
+      // Messer (hackt beim Schneiden)
+      const chop = cutting ? Math.abs(Math.sin(time * 18)) * 7 : 0;
+      ctx.fillStyle = '#d0d4da'; ctx.fillRect(BOARD.x + 84, BOARD.y + 10 - chop, 4, 20);
+      ctx.fillStyle = '#3b2412'; ctx.fillRect(BOARD.x + 84, BOARD.y + 26 - chop, 4, 9);
+      if (board.soup && board.prog > 0) {
+        const n = Math.ceil(board.prog * 8);
+        for (let i = 0; i < n; i++) circ(BOARD.x + 40 + (i % 4) * 9, BOARD.y + 16 + Math.floor(i / 4) * 10, 3.2, SOUPS[board.soup].color);
+        bar(BOARD.x + 18, BOARD.y + BOARD.h + 4, BOARD.w - 36, 6, board.prog, '#ffd84a');
+      } else if (board.soup || true) {
+        emo(SOUPS[board.soup || unlockedSoups()[0]].icon, BOARD.x + 52, BOARD.y + 22, 16);
+      }
+      // Herd
+      ctx.fillStyle = '#3a3f48'; rr(STOVE.x, STOVE.y, STOVE.w, STOVE.h, 8); ctx.fill();
+      ctx.fillStyle = '#4a505a'; rr(STOVE.x + 4, STOVE.y + 4, STOVE.w - 8, STOVE.h - 8, 6); ctx.fill();
+      for (let i = 0; i < 2; i++) {
+        const p = POTS[i], pt = pots[i], active = i < potCount();
+        // Platte
+        ctx.strokeStyle = active ? (pt.st === 'cooking' ? '#ff6b3d' : '#2a2e35') : '#2a2e35'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(p.cx, p.cy, 34, 0, Math.PI * 2); ctx.stroke();
+        if (!active) { emo('🔒', p.cx, p.cy, 20); continue; }
+        if (pt.st === 'empty') {
+          circ(p.cx, p.cy, 28, '#6d727c'); circ(p.cx, p.cy, 23, '#2f333a');
+          continue;
+        }
+        // Topf mit Inhalt
+        circ(p.cx, p.cy, 29, '#8d939d'); circ(p.cx, p.cy, 24, pt.st === 'burnt' ? '#1b1b1b' : SOUPS[pt.soup].color);
+        ctx.fillStyle = '#8d939d'; ctx.fillRect(p.cx - 38, p.cy - 4, 9, 8); ctx.fillRect(p.cx + 29, p.cy - 4, 9, 8);   // Griffe
+        if (pt.st === 'cooking') {
+          // Blubbern + Fortschrittsring
+          for (let b = 0; b < 4; b++) { const a = time * 2 + b * 1.6; circ(p.cx + Math.cos(a) * 11, p.cy + Math.sin(a * 1.3) * 9, 2.4 + Math.sin(time * 6 + b) * 1, 'rgba(255,255,255,.35)'); }
+          ctx.strokeStyle = '#ffd84a'; ctx.lineWidth = 4; ctx.beginPath();
+          ctx.arc(p.cx, p.cy, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (pt.t / SOUPS[pt.soup].cook)); ctx.stroke();
+        } else if (pt.st === 'ready') {
+          const warn = pt.readyT > 20;
+          if (warn && Math.floor(time * 4) % 2) { ctx.strokeStyle = '#ff5f5f'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(p.cx, p.cy, 34, 0, Math.PI * 2); ctx.stroke(); }
+          circ(p.cx + 22, p.cy - 22, 11, warn ? '#ff5f5f' : '#2fd4c2');
+          txt(String(pt.portions), p.cx + 22, p.cy - 22, 12, '#fff');
+          emo(SOUPS[pt.soup].icon, p.cx, p.cy, 16);
+        } else if (pt.st === 'burnt') {
+          for (let b = 0; b < 3; b++) circ(p.cx - 8 + b * 8, p.cy - 30 - ((time * 20 + b * 9) % 26), 5, 'rgba(60,60,60,.5)');
+          if (pt.clean > 0) bar(p.cx - 24, p.cy + 38, 48, 6, pt.clean / 1.6, '#9ff3e6');
+          else txt('putzen', p.cx, p.cy + 2, 11, '#fff');
+        }
+      }
+      // Dampf über kochenden Töpfen
+      for (let i = 0; i < potCount(); i++) if (pots[i].st === 'cooking' || pots[i].st === 'ready') {
+        for (let s = 0; s < 3; s++) {
+          const k = ((time * 0.7 + s / 3) % 1);
+          ctx.fillStyle = 'rgba(255,255,255,' + (0.28 * (1 - k)) + ')';
+          circ(POTS[i].cx - 8 + s * 8 + Math.sin(time * 2 + s) * 4, POTS[i].cy - 30 - k * 40, 6 + k * 8, ctx.fillStyle);
+        }
+      }
+      // Schalenstapel
+      for (let i = 0; i < 4; i++) { ell(345, 196 - i * 4, 10, 5, '#f4efe4'); ctx.strokeStyle = 'rgba(0,0,0,.15)'; ctx.lineWidth = 1; ctx.stroke(); }
+      // Kasse
+      ctx.fillStyle = '#2f3540'; rr(KASSE.x, KASSE.y, KASSE.w, KASSE.h, 8); ctx.fill();
+      ctx.fillStyle = '#1b5e48'; rr(KASSE.x + 8, KASSE.y + 6, KASSE.w - 16, 18, 4); ctx.fill();
+      ctx.font = '700 12px ui-monospace,Menlo,monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#9ff3c8'; ctx.fillText(fmtEur(Math.round(cashShow * 10) / 10), KASSE.x + KASSE.w / 2, KASSE.y + 15);
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) { ctx.fillStyle = '#5b6370'; rr(KASSE.x + 10 + c * 16, KASSE.y + 30 + r * 13, 12, 9, 2); ctx.fill(); }
+      if (cash > 0) {
+        const n = Math.min(6, Math.ceil(cash / 4));
+        for (let i = 0; i < n; i++) emo('🪙', KASSE.x + KASSE.w + 6 + (i % 3) * 7, KASSE.y + 50 - Math.floor(i / 3) * 6, 13);
+        if (Math.floor(time * 2) % 2) { ctx.strokeStyle = '#ffd84a'; ctx.lineWidth = 2; rr(KASSE.x - 2, KASSE.y - 2, KASSE.w + 4, KASSE.h + 4, 9); ctx.stroke(); }
+      }
+    }
+
+    // Geschlechtsneutrale Spielfigur: Bommelmütze, Schal, Schürze – leicht schräg von oben
+    function drawPerson(x, y, o) {
+      const walking = o.walking, t = o.t || 0, dir = o.dir || 1;
+      const bob = walking ? Math.abs(Math.sin(t * 12)) * 2 : 0;
+      ell(x, y + 14, 15, 6, 'rgba(0,0,0,.22)');                                         // Schatten
+      // Füße
+      const fs = walking ? Math.sin(t * 12) * 4 : 0;
+      ell(x - 6, y + 12 + fs * 0.3, 4.5, 3.2, '#2b2b33'); ell(x + 6, y + 12 - fs * 0.3, 4.5, 3.2, '#2b2b33');
+      // Körper (Jacke) + Schürze
+      ell(x, y + 2 - bob, 14, 13, o.coat);
+      if (o.apron) { ctx.fillStyle = '#f4f1ea'; rr(x - 8, y - 1 - bob, 16, 15, 4); ctx.fill(); }
+      // Arme
+      const sw = walking ? Math.sin(t * 12) * 3 : 0;
+      ell(x - 13, y + 2 - bob + sw, 4.5, 6, o.coat); ell(x + 13, y + 2 - bob - sw, 4.5, 6, o.coat);
+      circ(x - 13, y + 7 - bob + sw, 3, o.skin); circ(x + 13, y + 7 - bob - sw, 3, o.skin);
+      // Schal
+      if (o.scarf) { ctx.fillStyle = o.scarf; rr(x - 10, y - 11 - bob, 20, 6, 3); ctx.fill(); ctx.fillRect(x + 3 * dir, y - 7 - bob, 4, 9); }
+      // Kopf
+      circ(x, y - 18 - bob, 10, o.skin);
+      // Gesicht (Blickrichtung)
+      circ(x + 3.5 * dir, y - 18 - bob, 1.4, '#2a1a12'); circ(x + 7 * dir, y - 18 - bob, 1.2, '#2a1a12');
+      if (o.mood === 'happy') { ctx.strokeStyle = '#7a3b2a'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x + 4 * dir, y - 14 - bob, 3, 0.2, Math.PI - 0.2); ctx.stroke(); }
+      if (o.mood === 'angry') { ctx.strokeStyle = '#7a3b2a'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x + 4 * dir, y - 11 - bob, 3, Math.PI + 0.3, -0.3); ctx.stroke(); }
+      // Haare/Mütze
+      if (o.hat) {
+        ctx.fillStyle = o.hat; ctx.beginPath(); ctx.arc(x, y - 20 - bob, 10.5, Math.PI, 0); ctx.fill();
+        ctx.fillStyle = o.hatBand || '#f4f1ea'; rr(x - 11, y - 22 - bob, 22, 5, 2.5); ctx.fill();
+        circ(x, y - 31 - bob, 4.5, o.hatBand || '#f4f1ea');                                 // Bommel
+      } else if (o.hair) {
+        ctx.fillStyle = o.hair; ctx.beginPath(); ctx.arc(x, y - 20 - bob, 10.5, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
+      }
+    }
+
+    const LOOKS = [
+      { coat: '#2e5c8a', hat: '#c62828', hatBand: '#fff', scarf: '#f2c94c', skin: '#f0c8a0' },
+      { coat: '#6b3fa0', hair: '#3b2618', scarf: '#2fd4c2', skin: '#d9a47e' },
+      { coat: '#3e7d4a', hat: '#f2c94c', hatBand: '#3e7d4a', skin: '#8d5a3b' },
+      { coat: '#8a4b2b', hair: '#d8b35a', scarf: '#c62828', skin: '#f0c8a0' },
+      { coat: '#40444f', hat: '#2fd4c2', hatBand: '#fff', scarf: '#ff8a5c', skin: '#c48a64' },
+      { coat: '#b8325e', hair: '#1e1e1e', skin: '#f3d2b5' }
+    ];
+
+    function drawCustomers() {
+      for (const c of customers) {
+        const L = LOOKS[c.look];
+        drawPerson(c.x, CUST_Y, Object.assign({ walking: c.st === 'come' || c.leaveT > 0.6, t: time + c.id * 9, dir: 0, mood: c.st === 'happy' ? 'happy' : c.st === 'angry' ? 'angry' : '' }, L));
+        if (c.st === 'wait' || c.st === 'come') {
+          // Bestellblase + Geduld
+          const bx = c.x, by = CUST_Y - 64;
+          ctx.fillStyle = '#fff'; rr(bx - 19, by - 16, 38, 30, 10); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(bx - 5, by + 13); ctx.lineTo(bx + 5, by + 13); ctx.lineTo(bx, by + 20); ctx.fill();
+          emo(SOUPS[c.soup].icon, bx, by - 1, 20);
+          if (c.st === 'wait') {
+            const f = c.pat / c.maxPat;
+            bar(bx - 20, CUST_Y + 24, 40, 6, f, f > 0.5 ? '#7ddc6a' : f > 0.25 ? '#f2c94c' : '#ff5f5f');
+          }
+        }
+      }
+    }
+
+    function drawCounter() {
+      ctx.fillStyle = '#5a3a1e'; ctx.fillRect(0, COUNTER_Y - 4, WW, 40);
+      ctx.fillStyle = '#7a5130'; ctx.fillRect(0, COUNTER_Y - 4, WW, 10);
+      ctx.fillStyle = '#c62828'; rr(WW / 2 - 92, COUNTER_Y + 10, 184, 22, 6); ctx.fill();
+      txt('SUPPENKÜCHE AALEN', WW / 2, COUNTER_Y + 21, 13, '#fff');
+      // Lichterkette an der Theke
+      for (let i = 0; i < 13; i++) {
+        const x = 12 + i * 28, y = COUNTER_Y + 2 + Math.sin(i * 1.3) * 2, on = (Math.floor(time * 2) + i) % 3 !== 0;
+        circ(x, y, 3.2, on ? ['#ffd84a', '#ff6b6b', '#7ddc6a', '#5bb8ff'][i % 4] : 'rgba(255,255,255,.3)');
+      }
+    }
+
+    function drawPlayer() {
+      drawPerson(P.x, P.y, { walking: Math.hypot(P.tx - P.x, P.ty - P.y) > 1.5, t: P.walk, dir: P.dir,
+        coat: '#2f6b5a', hat: '#ff8a3d', hatBand: '#fff3e0', scarf: '#ffd84a', skin: '#e8b48c', apron: true });
+      // Getragenes über dem Kopf
+      P.carry.forEach((c, i) => {
+        const x = P.x + (i - (P.carry.length - 1) / 2) * 20, y = P.y - 46;
+        if (c.kind === 'chopped') { ell(x, y + 4, 14, 8, '#c9a27a'); for (let k = 0; k < 6; k++) circ(x - 7 + (k % 3) * 7, y + 2 + Math.floor(k / 3) * 4, 2.6, SOUPS[c.soup].color); }
+        else { ell(x, y + 4, 11, 7, '#f4efe4'); ell(x, y + 2, 8, 4.5, SOUPS[c.soup].color); emo(SOUPS[c.soup].icon, x, y - 9, 11); }
+      });
+    }
+
+    function drawHelpers() {
+      if (lv('hCut')) {
+        drawPerson(36, 200, { walking: helpers.cut.t > 0, t: time, dir: 1, coat: '#7a4bb3', hair: '#5a3a1e', skin: '#c48a64', apron: true });
+        txt('Helfer', 36, 225, 9, '#fff');
+      }
+      if (lv('hServe')) { drawPerson(257, 236, { walking: false, t: time, dir: 1, coat: '#b8325e', hat: '#2fd4c2', skin: '#f0c8a0', apron: true }); txt('Helfer', 257, 261, 9, '#fff'); }
+      if (lv('hCash')) { drawPerson(130, 360, { walking: false, t: time, dir: -1, coat: '#2e5c8a', hair: '#1e1e1e', skin: '#8d5a3b', apron: true }); txt('Helfer', 130, 385, 9, '#fff'); }
+    }
+
+    function drawHud() {
+      ctx.fillStyle = 'rgba(15,22,34,.72)'; rr(70, 8, 220, 40, 12); ctx.fill();
+      const m = Math.max(0, Math.ceil(dayT)), timeStr = Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+      txt('Tag ' + S.day + (phase === 'day' ? ' · ' + timeStr : ''), 120, 28, 14, '#fff');
+      txt('💶 ' + fmtEur(Math.round(S.money * 10) / 10), 238, 28, 14, '#ffd84a');
+      if (phase === 'day') bar(80, 43, 200, 4, dayT / DAY_LEN, dayT < 20 ? '#ff7a5c' : '#2fd4c2');
+      // Tagesumsatz unten
+      ctx.fillStyle = 'rgba(15,22,34,.72)'; rr(WW / 2 - 90, WH - 38, 180, 28, 10); ctx.fill();
+      txt('Heute: ' + fmtEur(Math.round(today.earned * 10) / 10) + ' · ' + today.served + ' Gäste', WW / 2, WH - 24, 12, '#fff');
+    }
+
+    function drawFx() {
+      for (const p of pops) { ctx.globalAlpha = Math.max(0, 1 - p.t / 1.1); txt(p.text, p.x, p.y - p.t * 30, 14, p.color); }
+      ctx.globalAlpha = 1;
+      for (const t of toasts) {
+        ctx.globalAlpha = Math.min(1, (1.6 - t.t) * 3);
+        ctx.font = '700 12px system-ui,sans-serif'; const w = ctx.measureText(t.text).width + 16;
+        const x = Math.max(w / 2 + 4, Math.min(WW - w / 2 - 4, t.x));
+        ctx.fillStyle = 'rgba(15,22,34,.85)'; rr(x - w / 2, t.y - 11, w, 22, 8); ctx.fill();
+        txt(t.text, x, t.y, 12, '#fff');
+      }
+      ctx.globalAlpha = 1;
+      // Schnee
+      ctx.fillStyle = 'rgba(255,255,255,.75)';
+      for (const f of snow) { const y = (f.y + time * f.v) % WH; circ((f.x + Math.sin(time + f.y) * 6 + WW) % WW, y, f.s, 'rgba(255,255,255,.75)'); }
+    }
+
+    function draw() {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#1c2a3a'; ctx.fillRect(0, 0, W, H);
+      ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, WW, WH); ctx.clip();
+      drawBackground(); drawStations(); drawHelpers();
+      // Figur und Kunden nach Tiefe
+      drawPlayer(); drawCounter(); drawCustomers(); drawHud(); drawFx();
+      ctx.restore();
+      // Hinweis im Querformat
+      if (W > H * 1.15) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = 'rgba(15,22,34,.8)'; rr(W / 2 - 120, H - 40, 240, 28, 14); ctx.fill();
+        ctx.font = '600 13px system-ui,sans-serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('📱↻  Hochformat für beste Sicht', W / 2, H - 26);
+      }
+    }
+
+    // ---------- Schleife ----------
+    let paused = false, alive = true, last = performance.now(), raf = 0, saveT = 0;
+    function frame(now) {
+      if (!alive) return;
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      if (!paused) { update(dt); saveT += dt; if (saveT > 5) { saveT = 0; save(); } }
+      draw();
+      raf = requestAnimationFrame(frame);
+    }
+    const onVis = () => { if (document.hidden) save(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', save);
+
+    resetDay(); dayT = DAY_LEN;
+    showIntro();
+    raf = requestAnimationFrame(frame);
+
+    return {
+      destroy() {
+        alive = false; cancelAnimationFrame(raf); save(); ro.disconnect();
+        document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pagehide', save);
+        root.remove(); style.remove();
+      },
+      setPaused(v) { paused = !!v; last = performance.now(); }
+    };
+  }
+
+  window.SuppenkuecheAalen = { mount };
+})();
+
+</script>
+
+<!-- ===================== SPIEL 6: FUCHSBAU (Idle) ===================== -->
+<script>
+/* ==========================================================
+   IDLE-SPIELE – gemeinsames Grundgerüst + Fuchsbau
+   Fuchsbau.mount(container, opts) -> { destroy(), setPaused(v) }
    ========================================================== */
 (function () {
   'use strict';
@@ -5691,114 +6393,6 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   }
 
   // =====================================================================
-  // 1) SUPPENKÜCHE AALEN
-  // =====================================================================
-  window.SuppenkuecheAalen = { mount: makeIdle({
-    id: 'suppe',
-    bg: 'linear-gradient(#18324a 0%, #2b4a6b 45%, #5b3a2a 100%)',
-    cardBg: '#2b4a6b',
-    moneyIcon: '💶', unit: '€', unitShort: '€',
-    tabGens: 'Ausbauen',
-    tapText: 'Tippen = Suppe schöpfen',
-    offlineText: (g, t) => `Deine Stände haben ${t} lang ohne dich weiterverkauft:<br><b style="font-size:22px">+${g} €</b>`,
-    gens: [
-      { id: 'topf',    icon: '🍲', name: 'Suppentopf',           cost: 15,      prod: 0.5,    desc: 'Ein weiterer Topf auf dem Herd' },
-      { id: 'helfer',  icon: '🧑‍🍳', name: 'Helfer am Stand',      cost: 120,     prod: 4,      desc: 'Schöpft, kassiert, lächelt' },
-      { id: 'kanone',  icon: '🔥', name: 'Gulaschkanone',        cost: 1100,    prod: 30,     desc: 'Riesiger Kessel auf Rädern' },
-      { id: 'stand2',  icon: '🎪', name: 'Zweiter Marktstand',   cost: 12000,   prod: 220,    desc: 'Auf dem Reichsstädter Advent' },
-      { id: 'truck',   icon: '🚚', name: 'Suppen-Foodtruck',     cost: 130000,  prod: 1600,   desc: 'Fährt zu Stadtfest und Spionierfest' },
-      { id: 'halle',   icon: '🏛️', name: 'Suppenhalle Altstadt', cost: 1.4e6,   prod: 12000,  desc: 'Eigene Halle am Marktplatz' },
-      { id: 'liefer',  icon: '🛵', name: 'Lieferdienst Ostalb',  cost: 2e7,     prod: 95000,  desc: 'Von Ellwangen bis Heidenheim' },
-      { id: 'fabrik',  icon: '🏭', name: 'Suppenfabrik',         cost: 3.3e8,   prod: 800000, desc: 'Suppe aus Aalen für ganz Württemberg' },
-      { id: 'kette',   icon: '🌍', name: 'Internationale Kette', cost: 5.1e9,   prod: 7e6,    desc: '„Aalener Suppe“ weltweit' },
-      { id: 'mond',    icon: '🚀', name: 'Suppe auf dem Mond',   cost: 7.5e10,  prod: 6e7,    desc: 'Erste Suppenküche im All' }
-    ],
-    upgrades: [
-      { id: 'u1', icon: '🥄', name: 'Größere Kelle',        cost: 100,    target: 'tap',    mult: 2, desc: 'Antippen bringt doppelt so viel', req: { total: 50 } },
-      { id: 'u2', icon: '🧂', name: 'Geheime Gewürzmischung', cost: 500,  target: 'topf',   mult: 2, desc: 'Suppentöpfe ×2', req: { gen: 'topf', n: 10 } },
-      { id: 'u3', icon: '👕', name: 'Vereins-Shirts',        cost: 3000,   target: 'helfer', mult: 2, desc: 'Helfer ×2', req: { gen: 'helfer', n: 10 } },
-      { id: 'u4', icon: '🎄', name: 'Lichterkette am Stand', cost: 15000,  target: 'all',    mult: 1.5, desc: 'Alles ×1,5 – mehr Laufkundschaft', req: { total: 8000 } },
-      { id: 'u5', icon: '🪵', name: 'Brennholz-Vorrat',      cost: 40000,  target: 'kanone', mult: 2, desc: 'Gulaschkanonen ×2', req: { gen: 'kanone', n: 10 } },
-      { id: 'u6', icon: '📣', name: 'Instagram-Kanal',       cost: 250000, target: 'all',    mult: 2, desc: 'Alles ×2', req: { total: 150000 } },
-      { id: 'u7', icon: '🥖', name: 'Brot dazu',             cost: 5e5,    target: 'stand2', mult: 2, desc: 'Marktstände ×2', req: { gen: 'stand2', n: 10 } },
-      { id: 'u8', icon: '🥄', name: 'Goldene Kelle',         cost: 1e6,    target: 'tap',    mult: 5, desc: 'Antippen ×5', req: { total: 5e5 } },
-      { id: 'u9', icon: '⛽', name: 'Elektro-Foodtrucks',     cost: 5e6,    target: 'truck',  mult: 2, desc: 'Foodtrucks ×2', req: { gen: 'truck', n: 10 } },
-      { id: 'u10', icon: '📺', name: 'Fernsehauftritt',      cost: 2.5e7,  target: 'all',    mult: 2, desc: 'Alles ×2', req: { total: 1e7 } },
-      { id: 'u11', icon: '🏛️', name: 'Denkmalschutz-Bonus',  cost: 6e7,    target: 'halle',  mult: 2, desc: 'Suppenhallen ×2', req: { gen: 'halle', n: 10 } },
-      { id: 'u12', icon: '🗺️', name: 'Routenplanung',         cost: 8e8,    target: 'liefer', mult: 2, desc: 'Lieferdienst ×2', req: { gen: 'liefer', n: 10 } },
-      { id: 'u13', icon: '⭐', name: 'Sterne-Koch',           cost: 3e9,    target: 'all',    mult: 3, desc: 'Alles ×3', req: { total: 1e9 } },
-      { id: 'u14', icon: '🤖', name: 'Schöpf-Roboter',        cost: 1.2e10, target: 'fabrik', mult: 2, desc: 'Fabriken ×2', req: { gen: 'fabrik', n: 10 } }
-    ],
-    prestigeTab: 'Saison', prestigeIcon: '⭐', prestigeTitle: 'Neue Saison', starName: 'Rezeptsterne',
-    seasonWord: 'Saison', seasonWordPl: 'Saisons',
-    prestigeText: 'Beende die Saison: Geld und Ausbauten werden zurückgesetzt, aber du nimmst Rezeptsterne mit. Jeder Stern bringt dauerhaft +10 % auf alle Einnahmen.',
-    prestigeButton: '⭐ Saison beenden & neu starten',
-    prestigeConfirm: st => 'Saison beenden? Geld, Ausbauten und Verbesserungen werden zurückgesetzt – du bekommst ' + st + ' Rezeptsterne.',
-    prestigeDone: 'Neue Saison!',
-    scene() {
-      const steam = [], snow = [];
-      for (let i = 0; i < 40; i++) snow.push({ x: Math.random(), y: Math.random(), s: 1 + Math.random() * 2, v: 8 + Math.random() * 14 });
-      return {
-        onTap() { for (let i = 0; i < 5; i++) steam.push({ x: (Math.random() - 0.5) * 30, y: 0, life: 1, r: 6 + Math.random() * 8 }); },
-        draw(c, W, H, t, s) {
-          c.clearRect(0, 0, W, H);
-          const cx = W / 2, base = H * 0.86, k = Math.min(W / 360, H / 230);
-          // Schnee
-          c.fillStyle = 'rgba(255,255,255,0.8)';
-          for (const f of snow) { const y = (f.y * H + t * f.v) % H; c.beginPath(); c.arc((f.x * W + Math.sin(t + f.y * 9) * 6) % W, y, f.s, 0, Math.PI * 2); c.fill(); }
-          // Lichterkette
-          for (let i = 0; i <= 12; i++) {
-            const x = W * 0.05 + i * W * 0.075, y = H * 0.08 + Math.sin(i / 12 * Math.PI) * H * 0.06;
-            const on = (Math.floor(t * 2) + i) % 3 !== 0;
-            c.fillStyle = on ? ['#ffd84a', '#ff6b6b', '#7ddc6a', '#5bb8ff'][i % 4] : 'rgba(255,255,255,0.25)';
-            c.beginPath(); c.arc(x, y, 3.5, 0, Math.PI * 2); c.fill();
-          }
-          // Marktstand: Dach mit Streifen
-          const sw = 220 * k, sx = cx - sw / 2, roofY = base - 150 * k;
-          for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#fff' : '#c62828'; c.fillRect(sx + i * sw / 8, roofY, sw / 8, 26 * k); }
-          c.fillStyle = '#c62828';
-          for (let i = 0; i < 8; i++) { c.beginPath(); c.arc(sx + (i + 0.5) * sw / 8, roofY + 26 * k, sw / 16, 0, Math.PI); c.fillStyle = i % 2 ? '#fff' : '#c62828'; c.fill(); }
-          // Pfosten + Theke
-          c.fillStyle = '#6b4528'; c.fillRect(sx + 6 * k, roofY + 26 * k, 8 * k, 124 * k); c.fillRect(sx + sw - 14 * k, roofY + 26 * k, 8 * k, 124 * k);
-          c.fillStyle = '#8a5a2e'; rr(c, sx - 6 * k, base - 46 * k, sw + 12 * k, 46 * k, 6 * k); c.fill();
-          c.fillStyle = '#a8703a'; c.fillRect(sx - 6 * k, base - 46 * k, sw + 12 * k, 7 * k);
-          // Schild
-          c.fillStyle = '#fff3d6'; rr(c, cx - 62 * k, base - 36 * k, 124 * k, 24 * k, 5 * k); c.fill();
-          c.fillStyle = '#7a2a1a'; c.font = `800 ${13 * k}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle';
-          c.fillText('SUPPENKÜCHE AALEN', cx, base - 24 * k);
-          // Großer Topf (pulsiert beim Tippen)
-          const pk = 1 + s.pulse * 0.06, py = base - 50 * k;
-          c.save(); c.translate(cx, py); c.scale(pk, pk);
-          c.fillStyle = '#3a3a44'; rr(c, -44 * k, -54 * k, 88 * k, 54 * k, 10 * k); c.fill();
-          c.fillStyle = '#55555f'; c.fillRect(-48 * k, -58 * k, 96 * k, 8 * k);
-          c.fillStyle = '#e0812a'; c.beginPath(); c.ellipse(0, -56 * k, 42 * k, 6 * k, 0, 0, Math.PI * 2); c.fill();   // Suppe
-          c.fillStyle = '#3a3a44'; c.fillRect(-56 * k, -46 * k, 12 * k, 6 * k); c.fillRect(44 * k, -46 * k, 12 * k, 6 * k);  // Griffe
-          // Kelle
-          c.strokeStyle = '#b8b8c4'; c.lineWidth = 4 * k; c.lineCap = 'round';
-          const la = Math.sin(t * 2) * 0.2 - s.pulse * 0.6;
-          c.beginPath(); c.moveTo(18 * k, -58 * k); c.lineTo(18 * k + Math.sin(la + 0.5) * 50 * k, -58 * k - Math.cos(la + 0.5) * 50 * k); c.stroke();
-          c.restore();
-          // Dampf
-          if (Math.random() < 0.15 + 0.02 * Math.min(20, s.owned('topf'))) steam.push({ x: (Math.random() - 0.5) * 60 * k, y: 0, life: 1, r: 5 + Math.random() * 7 });
-          for (const p of steam) { p.y -= 30 * k * 0.016 * 3; p.x += Math.sin(t * 3 + p.r) * 0.3; p.life -= 0.012; }
-          for (let i = steam.length - 1; i >= 0; i--) if (steam[i].life <= 0) steam.splice(i, 1);
-          for (const p of steam) { c.fillStyle = `rgba(255,255,255,${p.life * 0.35})`; c.beginPath(); c.arc(cx + p.x, py - 64 * k + p.y, p.r * k * (1.6 - p.life * 0.6), 0, Math.PI * 2); c.fill(); }
-          // Ausbauten als kleine Symbole neben dem Stand
-          const extras = [['helfer', '🧑‍🍳'], ['kanone', '🔥'], ['stand2', '🎪'], ['truck', '🚚'], ['halle', '🏛️'], ['liefer', '🛵'], ['fabrik', '🏭'], ['kette', '🌍'], ['mond', '🚀']];
-          let li = 0, ri = 0;
-          extras.forEach(([id, ch], i) => {
-            if (!s.owned(id)) return;
-            const left = i % 2 === 0, idx = left ? li++ : ri++;
-            const x = left ? sx - 30 * k - idx * 30 * k : sx + sw + 30 * k + idx * 30 * k;
-            if (x < 12 || x > W - 12) return;
-            emoji(c, ch, x, base - 16 * k - Math.abs(Math.sin(t * 3 + i)) * 4 * k, 24 * k);
-          });
-        }
-      };
-    }
-  }) };
-
-  // =====================================================================
   // 2) FUCHSBAU – mit den Figuren aus Snake als Helfer
   // =====================================================================
   window.Fuchsbau = { mount: makeIdle({
@@ -5921,7 +6515,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     { id: 'runner',    name: 'Aalen läuft', desc: 'Laufen, springen, Edelsteine sammeln',   mod: () => window.AalenLaeuft },
     { id: 'blockfall', name: 'Blockfall',   desc: 'Blöcke stapeln, Reihen füllen',          mod: () => window.Blockfall },
     { id: 'chess',     name: 'Schach',      desc: 'Gegen den Computer, drei Stufen',        mod: () => window.Chess, sum: true },
-    { id: 'suppe',     name: 'Suppenküche Aalen', desc: 'Idle: vom Suppentopf zum Suppen-Imperium', mod: () => window.SuppenkuecheAalen, noRank: true },
+    { id: 'suppe',     name: 'Suppenküche Aalen', desc: 'Weihnachtsmarkt-Stand: schneiden, kochen, schöpfen, kassieren', mod: () => window.SuppenkuecheAalen },
     { id: 'fuchsbau',  name: 'Fuchsbau',    desc: 'Idle: der Fuchs und seine Helfer sammeln Vorräte', mod: () => window.Fuchsbau, noRank: true },
   ];
 
