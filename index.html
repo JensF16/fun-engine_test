@@ -19,6 +19,7 @@
     box-shadow: 0 4px 0 rgba(0,0,0,.3); font: inherit; }
   .game-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.3); }
   .game-btn b { display: block; font-size: 20px; }
+  .game-btn:disabled { opacity: .4; cursor: default; filter: grayscale(1); box-shadow: none; transform: none; }
   .game-btn span { font-size: 13px; color: #e8d7ff; }
 
   /* Bedienknöpfe als Schicht direkt über dem Spiel: ✕ links oben, 🏆 rechts oben */
@@ -6616,7 +6617,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     { id: 'blockfall', name: 'Blockfall',   desc: 'Blöcke stapeln, Reihen füllen',          mod: () => window.Blockfall },
     { id: 'chess',     name: 'Schach',      desc: 'Gegen den Computer, drei Stufen',        mod: () => window.Chess, sum: true },
     { id: 'suppe',     name: 'Suppenküche Aalen', desc: 'Weihnachtsmarkt-Stand: schneiden, kochen, schöpfen, kassieren', mod: () => window.SuppenkuecheAalen },
-    { id: 'fuchsbau',  name: 'Fuchsbau',    desc: 'Idle: der Fuchs und seine Helfer sammeln Vorräte', mod: () => window.Fuchsbau, noRank: true },
+    { id: 'fuchsbau',  name: 'Fuchsbau',    desc: 'Idle: der Fuchs und seine Helfer sammeln Vorräte', mod: () => window.Fuchsbau, noRank: true, disabled: true },   // vorerst nicht spielbar
   ];
 
   const store = {
@@ -6776,7 +6777,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   // ---------- Namensabfrage nach der Spielauswahl ----------
   function askName(id) {
     const g = GAMES.find(x => x.id === id);
-    if (!g) return;
+    if (!g || g.disabled) return;
     pendingGame = id;
     $('name-sub').textContent = g.name;
     nameInput.value = playerName;
@@ -6805,8 +6806,9 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   GAMES.forEach(g => {
     const b = document.createElement('button');
     b.className = 'game-btn';
-    b.innerHTML = '<b>' + g.name + '</b><span>' + g.desc + '</span>';
-    b.addEventListener('click', () => askName(g.id));
+    b.innerHTML = '<b>' + g.name + '</b><span>' + (g.disabled ? 'Bald verfügbar' : g.desc) + '</span>';
+    if (g.disabled) b.disabled = true;
+    else b.addEventListener('click', () => askName(g.id));
     menu.appendChild(b);
   });
 
@@ -6842,7 +6844,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
   // Direkt-Links für eigene QR-Codes: …/#snake, …/#runner, …/#blockfall
   const h = location.hash.slice(1);
-  if (GAMES.some(g => g.id === h)) askName(h);
+  if (GAMES.some(g => g.id === h && !g.disabled)) askName(h);
 })();
 </script>
 </body>
