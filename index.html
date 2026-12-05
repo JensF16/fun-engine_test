@@ -5741,6 +5741,19 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     // Helfer füllt nur einen Topf, wenn du keine Zutaten trägst oder beide Töpfe frei sind
     const helperMayFill = () => !playerHoldsChopped() || pots.filter((pt, i) => i < potCount() && pt.st === 'empty').length >= 2;
     const freePot = () => pots.findIndex((pt, i) => i < potCount() && pt.st === 'empty');
+    // Nur eine Suppe freigeschaltet? Dann gelten die „eine Sorte“-Regeln nicht.
+    const singleSoup = () => unlockedSoups().length === 1;
+    // Steht diese Sorte schon auf dem Herd (kochend oder fertig)?
+    const onStove = id => pots.some((pt, i) => i < potCount() && pt.soup === id && (pt.st === 'cooking' || pt.st === 'ready'));
+    const helperMayStart = id => singleSoup() || !onStove(id);
+    const inWarm = id => warm.some((w, i) => i < warmCount() && w.soup === id);
+    // Warmhaltetopf für den Helfer: gleiche Sorte mit Platz; einen leeren nur, wenn die Sorte in keinem anderen ist
+    function helperWarmFor(id) {
+      const i = warm.findIndex((w, k) => k < warmCount() && w.soup === id && w.n < warmCap());
+      if (i >= 0) return i;
+      if (!singleSoup() && inWarm(id)) return -1;
+      return warm.findIndex((w, k) => k < warmCount() && !w.soup);
+    }
 
     // Vorrat einer Suppe: Portionen in Kochtöpfen und Warmhaltetöpfen
     // (Zutaten unterwegs zählen wie ein volles Kochergebnis, damit nicht doppelt geschnitten wird)
@@ -5773,7 +5786,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       [P.carry[0], helpers.cut.carry].forEach(c => { if (c && (c.kind === 'chopped' || c.kind === 'batch')) others.add(c.soup); });
       others.delete(id);
       others.forEach(x => { if (!active.some(w => w.soup === x)) emptyWarm--; });
-      space += Math.max(0, emptyWarm) * warmCap();
+      if (singleSoup() || !active.some(w => w.soup === id)) space += Math.max(0, emptyWarm) * warmCap();
       return space > pipelinePortions(id);                   // mind. 1 Portion der neuen Ladung passt, den Rest trägt der Helfer
     }
 
@@ -5786,13 +5799,14 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           if (h.work >= cutTime(t.soup) * 1.4) { h.carry = { kind: 'chopped', soup: t.soup }; hDone(h); }
         } else if (t.type === 'pot') {                         // Zutaten in den Topf (wer zuerst kommt …)
           const pt = pots[t.i];
-          if (pt.st === 'empty' && h.carry) { pt.st = 'cooking'; pt.soup = h.carry.soup; pt.t = 0; h.carry = null; pop('Kocht!', POTS[t.i].cx, POTS[t.i].cy - 40, '#fff'); }
+          if (pt.st === 'empty' && h.carry && helperMayStart(h.carry.soup)) { pt.st = 'cooking'; pt.soup = h.carry.soup; pt.t = 0; h.carry = null; pop('Kocht!', POTS[t.i].cx, POTS[t.i].cy - 40, '#fff'); }
           hDone(h);
         } else if (t.type === 'ablage') {
           if (h.carry && ablage.length < ABLAGE_MAX) { ablage.push(h.carry.soup); h.carry = null; }
           hDone(h);
         } else if (t.type === 'fromAblage') {
-          if (!h.carry && ablage.length) h.carry = { kind: 'chopped', soup: ablage.shift() };
+          const j = ablage.findIndex(helperMayStart);
+          if (!h.carry && j >= 0) h.carry = { kind: 'chopped', soup: ablage.splice(j, 1)[0] };
           hDone(h);
         } else if (t.type === 'clean') {                       // putzen wie du: 1,6 s
           const pt = pots[t.i];
@@ -5805,7 +5819,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           hDone(h);
         } else if (t.type === 'warm') {                        // in den Warmhaltetopf umfüllen
           const w = warm[t.i], c = h.carry;
-          if (c && c.kind === 'batch' && (!w.soup || w.soup === c.soup) && w.n < warmCap()) {
+          if (c && c.kind === 'batch' && (w.soup === c.soup || (!w.soup && (singleSoup() || !inWarm(c.soup)))) && w.n < warmCap()) {
             const k = Math.min(c.n, warmCap() - w.n);
             w.soup = c.soup; w.n += k; c.n -= k;
             pop('+' + k + ' Portionen', WARM[t.i].x, WARM[t.i].y - 34, '#9ff3e6');
@@ -5820,22 +5834,23 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       const c = h.carry;
       if (c && c.kind === 'chopped') {
         const i = freePot();
-        if (i >= 0 && helperMayFill()) return hGo(h, { type: 'pot', i }, HSPOT.pot(i));
+        if (i >= 0 && helperMayFill() && helperMayStart(c.soup)) return hGo(h, { type: 'pot', i }, HSPOT.pot(i));
         if (ablage.length < ABLAGE_MAX) return hGo(h, { type: 'ablage' }, HSPOT.ablage);
         return;                                                // warten, bis Platz ist
       }
       if (c && c.kind === 'batch') {
-        const wi = warmFor(c.soup);
+        const wi = helperWarmFor(c.soup);
         if (wi >= 0) return hGo(h, { type: 'warm', i: wi }, HSPOT.warm(wi));
         return;
       }
       for (let i = 0; i < potCount(); i++) if (pots[i].st === 'burnt' && !playerCleansPot(i)) return hGo(h, { type: 'clean', i }, HSPOT.pot(i));
-      for (let i = 0; i < potCount(); i++) if (pots[i].st === 'ready' && !playerTakesReadyPot(i) && warmFor(pots[i].soup) >= 0) return hGo(h, { type: 'take', i }, HSPOT.pot(i));
+      for (let i = 0; i < potCount(); i++) if (pots[i].st === 'ready' && !playerTakesReadyPot(i) && helperWarmFor(pots[i].soup) >= 0) return hGo(h, { type: 'take', i }, HSPOT.pot(i));
       const fp = freePot();
-      if (ablage.length && fp >= 0 && helperMayFill()) return hGo(h, { type: 'fromAblage' }, HSPOT.ablage);
+      if (ablage.some(helperMayStart) && fp >= 0 && helperMayFill()) return hGo(h, { type: 'fromAblage' }, HSPOT.ablage);
       if ((fp >= 0 && helperMayFill()) || ablage.length < ABLAGE_MAX) {
         // Suppe mit dem kleinsten Vorrat, für die später sicher ein Warmhaltetopf frei ist
-        const soup = unlockedSoups().filter(warmPlanOK).sort((a, b) => soupStock(a) - soupStock(b))[0];
+        // keine Sorte, die schon auf dem Herd steht (außer es gibt nur eine Suppe)
+        const soup = unlockedSoups().filter(id => helperMayStart(id) && warmPlanOK(id)).sort((a, b) => soupStock(a) - soupStock(b))[0];
         if (soup) return hGo(h, { type: 'cut', soup }, HSPOT.board);
       }
     }
