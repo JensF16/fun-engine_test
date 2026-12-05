@@ -5540,7 +5540,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     // Koch- und Servierhelfer sind eigene Figuren: laufen (Grundtempo), arbeiten, warten 2 s nach jeder Aktion
     const HELPER_SPEED = 115, HELPER_WAIT = 2;
     const HELPER_HOME = { cut: { x: 236, y: 250 }, serve: { x: 250, y: 380 } };
-    const freshHelper = home => ({ x: home.x, y: home.y, tx: home.x, ty: home.y, dir: -1, walk: 0, task: null, carry: null, wait: 0, work: 0 });
+    const freshHelper = home => ({ x: home.x, y: home.y, tx: home.x, ty: home.y, dir: -1, walk: 0, task: null, carry: null, wait: HELPER_WAIT, work: 0 });   // auch zu Tagesbeginn erst 2 s warten
     const helpers = { cut: freshHelper(HELPER_HOME.cut), serve: freshHelper(HELPER_HOME.serve), cash: { t: 0 } };
     function resetHelpers() {
       Object.assign(helpers.cut, freshHelper(HELPER_HOME.cut));
