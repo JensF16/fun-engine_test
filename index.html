@@ -5373,6 +5373,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
   const WW = 360, WH = 640;                    // Spielwelt (Hochformat)
   const DAY_LEN = 150;                         // Sekunden pro Markttag
+  const BURN_T = 20, BURN_WARN = 14;           // fertige Suppe im Kochtopf brennt nach 20 s an, Warnung ab 14 s
+  const PATIENCE_HIT = 0.5;                    // Geduldsabzug für alle Wartenden, wenn ein Gast verärgert geht
   const PREP_LEN = 10;                         // Vorbereitung am Morgen (ohne Gäste), zusätzlich zum Markttag
   const OFFLINE_CAP = 8 * 3600;
   const SAVE_KEY = 'fun-engine.soup.v1';
@@ -5732,7 +5734,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       for (let i = 0; i < potCount(); i++) {
         const pt = pots[i];
         if (pt.st === 'cooking') { pt.t += dt; if (pt.t >= cookTime(pt.soup, i)) { pt.st = 'ready'; pt.portions = potSize(i); pt.readyT = 0; pop('Fertig!', POTS[i].cx, POTS[i].cy - 44, '#9ff3e6'); } }
-        else if (pt.st === 'ready') { pt.readyT += dt; if (pt.readyT > 35) { pt.st = 'burnt'; pt.portions = 0; pop('Angebrannt!', POTS[i].cx, POTS[i].cy - 44, '#ff7a5c'); } }
+        else if (pt.st === 'ready') { pt.readyT += dt; if (pt.readyT > BURN_T) { pt.st = 'burnt'; pt.portions = 0; pop('Angebrannt!', POTS[i].cx, POTS[i].cy - 44, '#ff7a5c'); } }
       }
 
       // Kundschaft
@@ -5754,10 +5756,15 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         }
       }
       for (const c of customers) {
+        if (c.hitT > 0) c.hitT -= dt;
         if (c.st === 'come') { c.x += Math.sign(c.tx - c.x) * Math.min(Math.abs(c.tx - c.x), 90 * dt); if (Math.abs(c.tx - c.x) < 1) c.st = 'wait'; }
         else if (c.st === 'wait') {
           c.pat -= dt;
-          if (c.pat <= 0) { c.st = 'angry'; c.leaveT = 0; today.missed++; pop('😠', c.x, CUST_Y - 56, '#fff'); }
+          if (c.pat <= 0) {
+            c.st = 'angry'; c.leaveT = 0; today.missed++; pop('😠', c.x, CUST_Y - 56, '#fff');
+            // schlechte Stimmung steckt an: alle, die schon an der Theke warten, verlieren etwas Geduld
+            for (const o of customers) if (o !== c && o.st === 'wait') { o.pat -= PATIENCE_HIT; o.hitT = 0.9; }
+          }
         } else if (c.st === 'happy' || c.st === 'angry') {
           c.leaveT += dt;
           if (c.leaveT > 0.6) { c.x += (fromLeft(c.slot) ? -1 : 1) * 110 * dt; if (c.x < -40 || c.x > WW + 40) c.st = 'gone'; }
@@ -5809,7 +5816,10 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     }
 
     function endDay() {
-      collectCash(true);                       // Rest aus der Kasse am Abend
+      // Nicht abgeholtes Geld in der Kasse zählt am Abend nur zur Hälfte
+      const lost = Math.round(cash * 0.5 * 10) / 10;
+      today.lost = lost; cash -= lost;
+      collectCash(true);
       phase = 'summary';
       const earned = Math.round(today.earned * 10) / 10;
       const record = earned > S.best;
@@ -5819,6 +5829,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       card.innerHTML = `<h2>🌙 Markttag ${S.day - 1} vorbei</h2>
         <div class="sk-stats"><span>Umsatz heute</span><b>${fmtEur(earned)}${record ? ' 🏆' : ''}</b>
         <span>Bediente Gäste</span><b>${today.served}</b><span>Verpasste Gäste</span><b>${today.missed}</b>
+        <span>Nicht kassiert (50 % verloren)</span><b style="color:#ff9a7a">−${fmtEur(today.lost || 0)}</b>
         <span>Kassenstand</span><b>${fmtEur(S.money)}</b></div>
         ${record ? '<p style="text-align:center">Neuer Tagesrekord!</p>' : ''}
         <button class="sk-btn" data-a="shop">🛒 Ausbauen & Helfer</button>
@@ -5914,7 +5925,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         <li><b>Warmhaltetopf</b> antippen → <b>schöpfen</b> (pro Antippen eine Schale)</li>
         <li><b>Gast</b> antippen → Suppe <b>servieren</b></li>
         <li><b>Kasse</b> antippen → <b>kassieren</b></li></ol>
-        <p>Vor dem Öffnen hast du 10 Sekunden Zeit zum Vorkochen. Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach einer Weile an – im Warmhaltetopf nicht.</p>
+        <p>Vor dem Öffnen hast du 10 Sekunden Zeit zum Vorkochen. Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach 20 Sekunden an, im Warmhaltetopf nicht. Geld, das am Abend noch in der Kasse liegt, zählt nur zur Hälfte.</p>
         <div class="sk-stats"><span>Tag</span><b>${S.day}</b><span>Kassenstand</span><b>${fmtEur(S.money)}</b><span>Bester Tag</span><b>${fmtEur(S.best)}</b></div>
         ${resuming
           ? `<button class="sk-btn" data-a="next">▶ Markttag ${S.day} fortsetzen</button>`
@@ -6027,7 +6038,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           ctx.strokeStyle = '#ffd84a'; ctx.lineWidth = 4; ctx.beginPath();
           ctx.arc(p.cx, p.cy, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, pt.t / cookTime(pt.soup, i))); ctx.stroke();
         } else if (pt.st === 'ready') {
-          const warn = pt.readyT > 26;
+          const warn = pt.readyT > BURN_WARN;
           if (warn && Math.floor(time * 4) % 2) { ctx.strokeStyle = '#ff5f5f'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(p.cx, p.cy, 34, 0, Math.PI * 2); ctx.stroke(); }
           circ(p.cx + 22, p.cy - 22, 11, warn ? '#ff5f5f' : '#2fd4c2');
           txt(String(pt.portions), p.cx + 22, p.cy - 22, 12, '#fff');
@@ -6137,6 +6148,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           if (c.st === 'wait') {
             const f = c.pat / c.maxPat;
             bar(bx - 20, CUST_Y + 24, 40, 6, f, f > 0.5 ? '#7ddc6a' : f > 0.25 ? '#f2c94c' : '#ff5f5f');
+            if (c.hitT > 0) emo('😒', c.x + 18, CUST_Y - 30, 16);   // Geduldsabzug durch verärgerten Gast
           }
         }
       }
