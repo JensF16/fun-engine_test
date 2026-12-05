@@ -5496,7 +5496,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       { cx: 214, cy: 127, spot: { x: 214, y: 204 } },
       { cx: 300, cy: 127, spot: { x: 300, y: 204 } }
     ];
-    const KASSE = { x: 16, y: 352, w: 82, h: 62, spot: { x: 128, y: 392 } };
+    const KASSE = { x: 16, y: 318, w: 82, h: 48, spot: { x: 128, y: 392 } };   // flacher und höher, damit der linke Thekenplatz frei bleibt
     const ABLAGE = { x: 110, y: 124, w: 50, h: 44, spot: { x: 135, y: 196 } };           // Ablage rechts neben dem Schneidebrett
     const WARM_TABLE = { x: 296, y: 218, w: 56, h: 196 };                                   // eigene Arbeitsfläche rechts hinter der Theke
     const WARM = [250, 314, 378].map(y => ({ x: 324, y, spot: { x: 274, y } }));           // Warmhaltetöpfe untereinander
@@ -6026,10 +6026,10 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       ctx.fillStyle = '#1b5e48'; rr(KASSE.x + 8, KASSE.y + 6, KASSE.w - 16, 18, 4); ctx.fill();
       ctx.font = '700 12px ui-monospace,Menlo,monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#9ff3c8'; ctx.fillText(fmtEur(Math.round(cashShow * 10) / 10), KASSE.x + KASSE.w / 2, KASSE.y + 15);
-      for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) { ctx.fillStyle = '#5b6370'; rr(KASSE.x + 10 + c * 16, KASSE.y + 30 + r * 13, 12, 9, 2); ctx.fill(); }
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) { ctx.fillStyle = '#5b6370'; rr(KASSE.x + 10 + c * 16, KASSE.y + 27 + r * 10, 12, 7, 2); ctx.fill(); }
       if (cash > 0) {
         const n = Math.min(6, Math.ceil(cash / 4));
-        for (let i = 0; i < n; i++) emo('🪙', KASSE.x + KASSE.w + 6 + (i % 3) * 7, KASSE.y + 50 - Math.floor(i / 3) * 6, 13);
+        for (let i = 0; i < n; i++) emo('🪙', KASSE.x + KASSE.w + 6 + (i % 3) * 7, KASSE.y + 40 - Math.floor(i / 3) * 6, 13);
         if (Math.floor(time * 2) % 2) { ctx.strokeStyle = '#ffd84a'; ctx.lineWidth = 2; rr(KASSE.x - 2, KASSE.y - 2, KASSE.w + 4, KASSE.h + 4, 9); ctx.stroke(); }
       }
     }
