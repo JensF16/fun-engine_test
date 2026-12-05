@@ -5612,7 +5612,9 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         else if (P.carry.some(c => c.kind !== 'bowl')) { toast('Hände voll!'); }
         else if (P.carry.length >= carryMax()) { toast(carryMax() > 1 ? 'Tablett ist voll' : 'Du trägst schon eine Schale'); }
         else {
-          while (w.n > 0 && P.carry.length < carryMax()) { P.carry.push({ kind: 'bowl', soup: w.soup }); w.n--; }
+          // pro Antippen genau eine Schale (so lassen sich auch verschiedene Suppen mischen)
+          P.carry.push({ kind: 'bowl', soup: w.soup }); w.n--;
+          if (carryMax() > 1) pop('Schale ' + P.carry.length + '/' + carryMax(), WARM[task.i].x - 10, WARM[task.i].y - 34, '#fff');
           if (w.n <= 0) w.soup = null;
         }
         P.task = null;
@@ -5909,7 +5911,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         <ol><li><b>Kiste</b> antippen → Zutaten <b>schneiden</b>. Zwischendurch geht auch die <b>Ablage</b> daneben.</li>
         <li><b>Kochtopf</b> antippen → Zutaten hinein, es <b>kocht</b> (3 Portionen, mit Ausbau mehr)</li>
         <li>Fertigen Kochtopf antippen → zum <b>Warmhaltetopf</b> rechts tragen</li>
-        <li><b>Warmhaltetopf</b> antippen → <b>schöpfen</b></li>
+        <li><b>Warmhaltetopf</b> antippen → <b>schöpfen</b> (pro Antippen eine Schale)</li>
         <li><b>Gast</b> antippen → Suppe <b>servieren</b></li>
         <li><b>Kasse</b> antippen → <b>kassieren</b></li></ol>
         <p>Vor dem Öffnen hast du 10 Sekunden Zeit zum Vorkochen. Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach einer Weile an – im Warmhaltetopf nicht.</p>
