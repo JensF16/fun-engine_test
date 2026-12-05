@@ -5493,13 +5493,20 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       if (!allHelpers()) return 0;
       const soups = unlockedSoups();
       const avgPrice = soups.reduce((s, id) => s + SOUPS[id].price, 0) / soups.length;
-      let portionsPerMin = 0;
+      // Herd: jeder Topf liefert seine Portionen pro Kochvorgang (plus ca. 6 s fürs Befüllen und Leeren)
+      let potPortionsPerMin = 0, avgPot = 0;
       for (let i = 0; i < potCount(); i++) {
-        const avgCycle = soups.reduce((s, id) => s + cutTime(id) * 1.4 + cookTime(id, i), 0) / soups.length;
-        portionsPerMin += potSize(i) * 60 / avgCycle;
+        const avgCook = soups.reduce((s, id) => s + cookTime(id, i), 0) / soups.length;
+        potPortionsPerMin += potSize(i) * 60 / (avgCook + 6);
+        avgPot += potSize(i) / potCount();
       }
+      // Kochhelfer: pro Ladung schneiden (1,4×), 4 Aktionen mit je 2 s Pause und rund 5 s Laufwege
+      const avgCut = soups.reduce((s, id) => s + cutTime(id) * 1.4, 0) / soups.length;
+      const cookHelperPerMin = avgPot * 60 / (avgCut + 4 * HELPER_WAIT + 5);
+      // Servierhelfer: pro Gast schöpfen und bringen, 2 Pausen und rund 3 s Laufwege
+      const serverPerMin = 60 / (2 * HELPER_WAIT + 3);
       const customersPerMin = 60 / spawnEvery();
-      return Math.min(portionsPerMin, customersPerMin) * avgPrice * 0.2;   // ohne dich etwas langsamer
+      return Math.min(potPortionsPerMin, cookHelperPerMin, serverPerMin, customersPerMin) * avgPrice * 0.2;   // ohne dich etwas langsamer
     }
 
     // ---------- Weltobjekte ----------
@@ -5529,7 +5536,16 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     let ablage = [];
     let cash = 0, cashShow = 0;
     let customers = [], pops = [], toasts = [];
-    const helpers = { cut: { t: 0 }, serve: { t: 0 }, cash: { t: 0 } };
+    // Koch- und Servierhelfer sind eigene Figuren: laufen (Grundtempo), arbeiten, warten 2 s nach jeder Aktion
+    const HELPER_SPEED = 115, HELPER_WAIT = 2;
+    const HELPER_HOME = { cut: { x: 236, y: 250 }, serve: { x: 250, y: 380 } };
+    const freshHelper = home => ({ x: home.x, y: home.y, tx: home.x, ty: home.y, dir: -1, walk: 0, task: null, carry: null, wait: 0, work: 0 });
+    const helpers = { cut: freshHelper(HELPER_HOME.cut), serve: freshHelper(HELPER_HOME.serve), cash: { t: 0 } };
+    function resetHelpers() {
+      Object.assign(helpers.cut, freshHelper(HELPER_HOME.cut));
+      Object.assign(helpers.serve, freshHelper(HELPER_HOME.serve));
+      helpers.cash.t = 0;
+    }
     let time = 0;
 
     function resetDay() {
@@ -5539,6 +5555,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       board = { soup: null, prog: 0 };
       pots = [0, 1].map(() => ({ st: 'empty', soup: null, t: 0, portions: 0, readyT: 0, clean: 0 }));
       warm = [0, 1, 2].map(() => ({ soup: null, n: 0 })); ablage = [];
+      resetHelpers();
     }
     // passender Warmhaltetopf für eine Suppe (gleiche Sorte mit Platz, sonst ein leerer)
     function warmFor(soup) {
@@ -5697,6 +5714,159 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     }
     cv.addEventListener('pointerdown', e => { e.preventDefault(); onTap(e); });
 
+    // ---------- Helfer ----------
+    const HSPOT = {                                            // eigene Standplätze, damit Helfer niemanden blockieren
+      board: { x: 30, y: 200 },
+      ablage: { x: 150, y: 206 },
+      pot: i => ({ x: POTS[i].spot.x + 16, y: POTS[i].spot.y + 8 }),
+      warm: i => ({ x: WARM[i].spot.x - 14, y: WARM[i].spot.y + 10 })
+    };
+    function hGo(h, task, spot) { h.task = task; h.tx = spot.x; h.ty = spot.y; h.work = 0; }
+    // läuft zum Ziel; true, sobald angekommen
+    function hMove(h, dt) {
+      const dx = h.tx - h.x, dy = h.ty - h.y, d = Math.hypot(dx, dy);
+      if (d <= 1.5) return true;
+      const st = Math.min(d, HELPER_SPEED * dt);
+      h.x += dx / d * st; h.y += dy / d * st; h.walk += dt;
+      if (Math.abs(dx) > 2) h.dir = dx > 0 ? 1 : -1;
+      return Math.hypot(h.tx - h.x, h.ty - h.y) <= 1.5;
+    }
+    function hDone(h) { h.task = null; h.wait = HELPER_WAIT; h.work = 0; }
+
+    // Was hat die Spielerin / der Spieler gerade vor?
+    const playerHoldsChopped = () => !!(P.carry[0] && P.carry[0].kind === 'chopped');
+    const playerTakesReadyPot = i => !!(P.task && P.task.type === 'pot' && P.task.i === i && !P.carry.length && pots[i].st === 'ready');
+    const playerCleansPot = i => !!(P.task && P.task.type === 'pot' && P.task.i === i && pots[i].st === 'burnt');
+    const playerServes = cid => !!(P.task && P.task.type === 'serve' && P.task.cid === cid && P.carry.some(b => b.kind === 'bowl'));
+    // Helfer füllt nur einen Topf, wenn du keine Zutaten trägst oder beide Töpfe frei sind
+    const helperMayFill = () => !playerHoldsChopped() || pots.filter((pt, i) => i < potCount() && pt.st === 'empty').length >= 2;
+    const freePot = () => pots.findIndex((pt, i) => i < potCount() && pt.st === 'empty');
+
+    // Vorrat einer Suppe: Portionen in Kochtöpfen und Warmhaltetöpfen
+    // (Zutaten unterwegs zählen wie ein volles Kochergebnis, damit nicht doppelt geschnitten wird)
+    function soupStock(id) {
+      let n = 0;
+      pots.forEach((pt, i) => { if (i < potCount() && pt.soup === id) n += pt.st === 'cooking' ? potSize(i) : pt.st === 'ready' ? pt.portions : 0; });
+      warm.forEach((w, i) => { if (i < warmCount() && w.soup === id) n += w.n; });
+      const inFlight = ablage.filter(x => x === id).length + [P.carry[0], helpers.cut.carry].filter(c => c && c.kind === 'chopped' && c.soup === id).length;
+      n += inFlight * potSize(0);
+      [P.carry[0], helpers.cut.carry].forEach(c => { if (c && c.kind === 'batch' && c.soup === id) n += c.n; });
+      return n;
+    }
+    // Portionen einer Suppe, die schon unterwegs zum Warmhaltetopf sind (Kochtöpfe, Ablage, Getragenes)
+    function pipelinePortions(id) {
+      let n = 0;
+      pots.forEach((pt, i) => { if (i < potCount() && pt.soup === id) n += pt.st === 'cooking' ? potSize(i) : pt.st === 'ready' ? pt.portions : 0; });
+      n += ablage.filter(x => x === id).length * potSize(0);
+      [P.carry[0], helpers.cut.carry].forEach(c => { if (c && c.soup === id) n += c.kind === 'chopped' ? potSize(0) : c.kind === 'batch' ? c.n : 0; });
+      return n;
+    }
+    // Passt von einer neuen Ladung dieser Suppe noch etwas in die Warmhaltetöpfe?
+    // Suppen unterwegs ohne eigenen Warmhaltetopf belegen vorher je einen leeren.
+    function warmPlanOK(id) {
+      const active = warm.filter((w, i) => i < warmCount());
+      let space = active.filter(w => w.soup === id).reduce((s, w) => s + warmCap() - w.n, 0);
+      let emptyWarm = active.filter(w => !w.soup).length;
+      const others = new Set();
+      pots.forEach((pt, i) => { if (i < potCount() && pt.soup && (pt.st === 'cooking' || pt.st === 'ready')) others.add(pt.soup); });
+      ablage.forEach(x => others.add(x));
+      [P.carry[0], helpers.cut.carry].forEach(c => { if (c && (c.kind === 'chopped' || c.kind === 'batch')) others.add(c.soup); });
+      others.delete(id);
+      others.forEach(x => { if (!active.some(w => w.soup === x)) emptyWarm--; });
+      space += Math.max(0, emptyWarm) * warmCap();
+      return space > pipelinePortions(id);                   // mind. 1 Portion der neuen Ladung passt, den Rest trägt der Helfer
+    }
+
+    function updateCook(h, dt) {
+      if (h.task) {
+        if (!hMove(h, dt)) return;
+        const t = h.task;
+        if (t.type === 'cut') {                                // schneiden (1,4× langsamer als du), Brett bleibt frei
+          h.work += dt;
+          if (h.work >= cutTime(t.soup) * 1.4) { h.carry = { kind: 'chopped', soup: t.soup }; hDone(h); }
+        } else if (t.type === 'pot') {                         // Zutaten in den Topf (wer zuerst kommt …)
+          const pt = pots[t.i];
+          if (pt.st === 'empty' && h.carry) { pt.st = 'cooking'; pt.soup = h.carry.soup; pt.t = 0; h.carry = null; pop('Kocht!', POTS[t.i].cx, POTS[t.i].cy - 40, '#fff'); }
+          hDone(h);
+        } else if (t.type === 'ablage') {
+          if (h.carry && ablage.length < ABLAGE_MAX) { ablage.push(h.carry.soup); h.carry = null; }
+          hDone(h);
+        } else if (t.type === 'fromAblage') {
+          if (!h.carry && ablage.length) h.carry = { kind: 'chopped', soup: ablage.shift() };
+          hDone(h);
+        } else if (t.type === 'clean') {                       // putzen wie du: 1,6 s
+          const pt = pots[t.i];
+          if (pt.st !== 'burnt') { hDone(h); return; }
+          h.work += dt;
+          if (h.work >= 1.6) { pt.st = 'empty'; pt.soup = null; pt.clean = 0; hDone(h); }
+        } else if (t.type === 'take') {                        // fertige Suppe vom Herd nehmen
+          const pt = pots[t.i];
+          if (pt.st === 'ready' && !h.carry) { h.carry = { kind: 'batch', soup: pt.soup, n: pt.portions, readyT: pt.readyT }; pt.st = 'empty'; pt.soup = null; pt.portions = 0; }
+          hDone(h);
+        } else if (t.type === 'warm') {                        // in den Warmhaltetopf umfüllen
+          const w = warm[t.i], c = h.carry;
+          if (c && c.kind === 'batch' && (!w.soup || w.soup === c.soup) && w.n < warmCap()) {
+            const k = Math.min(c.n, warmCap() - w.n);
+            w.soup = c.soup; w.n += k; c.n -= k;
+            pop('+' + k + ' Portionen', WARM[t.i].x, WARM[t.i].y - 34, '#9ff3e6');
+            if (c.n <= 0) h.carry = null;
+          }
+          hDone(h);
+        }
+        return;
+      }
+      if (h.wait > 0) { h.wait -= dt; return; }
+      // ---- nächste Aufgabe wählen ----
+      const c = h.carry;
+      if (c && c.kind === 'chopped') {
+        const i = freePot();
+        if (i >= 0 && helperMayFill()) return hGo(h, { type: 'pot', i }, HSPOT.pot(i));
+        if (ablage.length < ABLAGE_MAX) return hGo(h, { type: 'ablage' }, HSPOT.ablage);
+        return;                                                // warten, bis Platz ist
+      }
+      if (c && c.kind === 'batch') {
+        const wi = warmFor(c.soup);
+        if (wi >= 0) return hGo(h, { type: 'warm', i: wi }, HSPOT.warm(wi));
+        return;
+      }
+      for (let i = 0; i < potCount(); i++) if (pots[i].st === 'burnt' && !playerCleansPot(i)) return hGo(h, { type: 'clean', i }, HSPOT.pot(i));
+      for (let i = 0; i < potCount(); i++) if (pots[i].st === 'ready' && !playerTakesReadyPot(i) && warmFor(pots[i].soup) >= 0) return hGo(h, { type: 'take', i }, HSPOT.pot(i));
+      const fp = freePot();
+      if (ablage.length && fp >= 0 && helperMayFill()) return hGo(h, { type: 'fromAblage' }, HSPOT.ablage);
+      if ((fp >= 0 && helperMayFill()) || ablage.length < ABLAGE_MAX) {
+        // Suppe mit dem kleinsten Vorrat, für die später sicher ein Warmhaltetopf frei ist
+        const soup = unlockedSoups().filter(warmPlanOK).sort((a, b) => soupStock(a) - soupStock(b))[0];
+        if (soup) return hGo(h, { type: 'cut', soup }, HSPOT.board);
+      }
+    }
+
+    function updateServer(h, dt) {
+      if (h.task) {
+        if (!hMove(h, dt)) return;
+        const t = h.task;
+        if (t.type === 'warm') {                               // eine Schale schöpfen
+          const w = warm[t.i];
+          if (!h.carry && w.soup === t.soup && w.n > 0) { h.carry = { kind: 'bowl', soup: w.soup }; w.n--; if (w.n <= 0) w.soup = null; }
+        } else if (t.type === 'serve') {
+          const cu = customers.find(x => x.id === t.cid && x.st === 'wait');
+          if (cu && h.carry && h.carry.soup === cu.soup) { h.carry = null; serveCustomer(cu, true); }
+        }
+        hDone(h);
+        return;
+      }
+      if (h.wait > 0) { h.wait -= dt; return; }
+      const waiting = customers.filter(x => x.st === 'wait' && !playerServes(x.id));
+      if (h.carry) {                                           // Schale zu einem passenden Gast bringen
+        const cu = waiting.find(x => x.soup === h.carry.soup);
+        if (cu) hGo(h, { type: 'serve', cid: cu.id }, { x: cu.x, y: COUNTER_Y - 22 });
+        return;
+      }
+      for (const cu of waiting) {
+        const i = warm.findIndex((w, k) => k < warmCount() && w.soup === cu.soup && w.n > 0);
+        if (i >= 0) return hGo(h, { type: 'warm', i, soup: cu.soup }, HSPOT.warm(i));
+      }
+    }
+
     // ---------- Update ----------
     function update(dt) {
       time += dt;
@@ -5773,43 +5943,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       customers = customers.filter(c => c.st !== 'gone');
 
       // Helfer (Idle-Teil)
-      if (lv('hCut')) {
-        const empty = pots.findIndex((pt, i) => i < potCount() && pt.st === 'empty');
-        if (empty >= 0) {
-          helpers.cut.t += dt;
-          // Was bestellen die Gäste, das gerade in keinem Topf ist? Sonst die seltenste Suppe kochen.
-          const soups = unlockedSoups();
-          const inPots = id => pots.filter((pt, i) => i < potCount() && pt.soup === id && pt.st !== 'burnt').length;
-          const missing = customers.filter(c => c.st === 'wait' || c.st === 'come').map(c => c.soup).find(id => !inPots(id));
-          const soup = missing || soups.slice().sort((a, b) => inPots(a) - inPots(b))[0];
-          helpers.cut.soup = soup;
-          if (helpers.cut.t >= cutTime(soup) * 1.4) { helpers.cut.t = 0; const pt = pots[empty]; pt.st = 'cooking'; pt.soup = soup; pt.t = 0; }
-        } else helpers.cut.t = 0;
-        pots.forEach((pt, i) => { if (i < potCount() && pt.st === 'burnt') { pt.clean += dt; if (pt.clean > 3) { pt.st = 'empty'; pt.clean = 0; } } });
-        // fertige Suppe nach vorne in den Warmhaltetopf umfüllen
-        helpers.cut.move = (helpers.cut.move || 0) + dt;
-        if (helpers.cut.move > 2.5) {
-          const i = pots.findIndex((pt, k) => k < potCount() && pt.st === 'ready' && warmFor(pt.soup) >= 0);
-          if (i >= 0) {
-            helpers.cut.move = 0;
-            const pt = pots[i], w = warm[warmFor(pt.soup)], k = Math.min(pt.portions, warmCap() - w.n);
-            w.soup = pt.soup; w.n += k; pt.portions -= k;
-            if (pt.portions <= 0) { pt.st = 'empty'; pt.soup = null; }
-          }
-        }
-      }
-      if (lv('hServe')) {
-        helpers.serve.t += dt;
-        if (helpers.serve.t >= 2.2) {
-          const c = customers.find(c => c.st === 'wait' && warm.some((w, i) => i < warmCount() && w.soup === c.soup && w.n > 0));
-          if (c) {
-            helpers.serve.t = 0;
-            const w = warm.find((w, i) => i < warmCount() && w.soup === c.soup && w.n > 0);
-            w.n--; if (w.n <= 0) w.soup = null;
-            serveCustomer(c, true);
-          }
-        }
-      }
+      if (lv('hCut')) updateCook(helpers.cut, dt);
+      if (lv('hServe')) updateServer(helpers.serve, dt);
       if (lv('hCash')) { helpers.cash.t += dt; if (helpers.cash.t >= 3 && cash > 0) { helpers.cash.t = 0; collectCash(true); } }
 
       if (dayT <= 0) endDay();
@@ -5855,7 +5990,9 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         const cp = v => JSON.parse(JSON.stringify(v));
         dayT = r.dayT; prepT = r.prepT || 0; spawnT = r.spawnT || 0; today = cp(r.today); cash = r.cash || 0; cashShow = cash;
         board = cp(r.board); pots = cp(r.pots); warm = cp(r.warm); ablage = cp(r.ablage);
-        customers = cp(r.customers); Object.assign(helpers, cp(r.helpers || {}));
+        customers = cp(r.customers);
+        resetHelpers();                                          // alte Speicherstände: Helfer fangen frisch an
+        if (r.helpers && r.helpers.cut && 'x' in r.helpers.cut) { Object.assign(helpers.cut, cp(r.helpers.cut)); Object.assign(helpers.serve, cp(r.helpers.serve)); }
         P.x = P.tx = r.P.x; P.y = P.ty = r.P.y; P.dir = r.P.dir || 1; P.carry = cp(r.P.carry || []); P.task = null; P.work = 0;
         return true;
       } catch (e) { resetDay(); return false; }
@@ -6169,9 +6306,12 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     function drawPlayer() {
       drawPerson(P.x, P.y, { walking: Math.hypot(P.tx - P.x, P.ty - P.y) > 1.5, t: P.walk, dir: P.dir,
         coat: '#2f6b5a', hat: '#ff8a3d', hatBand: '#fff3e0', scarf: '#ffd84a', skin: '#e8b48c', apron: true });
-      // Getragenes über dem Kopf
-      P.carry.forEach((c, i) => {
-        const x = P.x + (i - (P.carry.length - 1) / 2) * 20, y = P.y - 46;
+      drawCarried(P.carry, P.x, P.y);
+    }
+    // Getragenes über dem Kopf (Spielfigur und Helfer)
+    function drawCarried(list, px, py) {
+      list.forEach((c, i) => {
+        const x = px + (i - (list.length - 1) / 2) * 20, y = py - 46;
         if (c.kind === 'batch') {
           circ(x, y + 2, 15, '#8d939d'); circ(x, y + 2, 11.5, SOUPS[c.soup].color);
           ctx.fillStyle = '#8d939d'; ctx.fillRect(x - 20, y, 6, 5); ctx.fillRect(x + 14, y, 6, 5);
@@ -6182,11 +6322,16 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     }
 
     function drawHelpers() {
-      if (lv('hCut')) {
-        drawPerson(256, 232, { walking: helpers.cut.t > 0, t: time, dir: -1, coat: '#7a4bb3', hair: '#5a3a1e', skin: '#c48a64', apron: true });
-        txt('Helfer', 256, 257, 9, '#fff');
-      }
-      if (lv('hServe')) { drawPerson(250, 404, { walking: false, t: time, dir: 1, coat: '#b8325e', hat: '#2fd4c2', skin: '#f0c8a0', apron: true }); txt('Helfer', 250, 382, 9, '#fff'); }
+      const drawH = (h, look) => {
+        drawPerson(h.x, h.y, Object.assign({ walking: Math.hypot(h.tx - h.x, h.ty - h.y) > 1.5, t: h.walk, dir: h.dir, apron: true }, look));
+        txt('Helfer', h.x, h.y + 25, 9, '#fff');
+        if (h.carry) drawCarried([h.carry], h.x, h.y);
+        const t = h.task, atT = Math.hypot(h.tx - h.x, h.ty - h.y) <= 1.5;
+        if (t && atT && t.type === 'cut') bar(h.x - 16, h.y - 40, 32, 5, h.work / (cutTime(t.soup) * 1.4), '#ffd84a');
+        if (t && atT && t.type === 'clean') bar(h.x - 16, h.y - 40, 32, 5, h.work / 1.6, '#9ff3e6');
+      };
+      if (lv('hCut')) drawH(helpers.cut, { coat: '#7a4bb3', hair: '#5a3a1e', skin: '#c48a64' });
+      if (lv('hServe')) drawH(helpers.serve, { coat: '#b8325e', hat: '#2fd4c2', skin: '#f0c8a0' });
       if (lv('hCash')) { drawPerson(130, 360, { walking: false, t: time, dir: -1, coat: '#2e5c8a', hair: '#1e1e1e', skin: '#8d5a3b', apron: true }); txt('Helfer', 130, 385, 9, '#fff'); }
     }
 
