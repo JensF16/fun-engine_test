@@ -5440,7 +5440,11 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     const fresh = () => ({ money: 0, day: 1, lv: {}, best: 0, total: 0, served: 0, last: Date.now() });
     let S;
     try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || {}); } catch (e) { S = fresh(); }
-    const save = () => { S.last = Date.now(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} };
+    const save = () => {
+      S.last = Date.now();
+      if (phase === 'day') S.run = snapshotRun();          // laufenden Markttag mitspeichern
+      try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {}
+    };
     const lv = id => S.lv[id] || 0;
 
     // abgeleitete Werte aus den Ausbauten
@@ -5539,10 +5543,10 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           pop('Kocht!', POTS[task.i].cx, POTS[task.i].cy - 40, '#fff');
         } else if (ch && ch.kind === 'batch' && pt.st === 'empty') {
           // Suppe wieder zurück auf den Herd stellen
-          P.carry = []; pt.st = 'ready'; pt.soup = ch.soup; pt.portions = ch.n; pt.readyT = 0;
+          P.carry = []; pt.st = 'ready'; pt.soup = ch.soup; pt.portions = ch.n; pt.readyT = ch.readyT || 0;   // Anbrenn-Timer läuft weiter, wo er war
         } else if (pt.st === 'ready') {
           if (P.carry.length) { toast('Hände voll!'); }
-          else { P.carry = [{ kind: 'batch', soup: pt.soup, n: pt.portions }]; pt.st = 'empty'; pt.soup = null; pt.portions = 0; toast('Ab nach vorne in den Warmhaltetopf!'); }
+          else { P.carry = [{ kind: 'batch', soup: pt.soup, n: pt.portions, readyT: pt.readyT }]; pt.st = 'empty'; pt.soup = null; pt.portions = 0; toast('Ab nach vorne in den Warmhaltetopf!'); }
         } else if (pt.st === 'cooking') toast('Kocht noch …');
         else toast(P.carry.length ? 'Erst Zutaten schneiden!' : 'Topf ist leer – erst schneiden');
         P.task = null;
@@ -5635,13 +5639,13 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       for (const cr of CRATES) {
         if (inRect(x, y, cr, 3)) {
           if (!unlockedSoups().includes(cr.soup)) { toast('Rezept im Ausbau-Shop freischalten', cr.x + 20, cr.y + 50); return; }
-          if (P.task && P.task.type === 'cut' && P.task.soup === cr.soup && P.task.working) { board.prog += 0.06; return; }
+          if (P.task && P.task.type === 'cut' && P.task.soup === cr.soup && P.task.working) return;   // schneidet schon
           goTo({ type: 'cut', soup: cr.soup }, BOARD.spot); return;
         }
       }
-      // Schneidebrett (schneidet die zuletzt gewählte Zutat, Antippen beschleunigt)
+      // Schneidebrett (schneidet die zuletzt gewählte Zutat)
       if (inRect(x, y, BOARD, 6)) {
-        if (P.task && P.task.type === 'cut' && P.task.working) { board.prog += 0.06; return; }
+        if (P.task && P.task.type === 'cut' && P.task.working) return;   // schneidet schon
         goTo({ type: 'cut', soup: board.soup || unlockedSoups()[0] }, BOARD.spot); return;
       }
       // Warmhaltetöpfe an der Theke
@@ -5773,7 +5777,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       const earned = Math.round(today.earned * 10) / 10;
       const record = earned > S.best;
       if (record) S.best = earned;
-      S.day++; save();
+      S.day++; S.run = null; save();
       if (earned > 0 && typeof opts.onGameOver === 'function') { try { opts.onGameOver(Math.round(earned)); } catch (e) { console.error(e); } }
       card.innerHTML = `<h2>🌙 Markttag ${S.day - 1} vorbei</h2>
         <div class="sk-stats"><span>Umsatz heute</span><b>${fmtEur(earned)}${record ? ' 🏆' : ''}</b>
@@ -5787,7 +5791,27 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       ov.hidden = false;
     }
 
-    function startDay() { resetDay(); phase = 'day'; ov.hidden = true; }
+    function startDay() { resetDay(); S.run = null; phase = 'day'; ov.hidden = true; }
+    function resumeDay() { phase = 'day'; ov.hidden = true; }
+
+    // ---------- Laufenden Markttag speichern / wiederherstellen ----------
+    function snapshotRun() {
+      return {
+        dayT, spawnT, today, cash, board, pots, warm, ablage, customers, helpers,
+        P: { x: P.x, y: P.y, dir: P.dir, carry: P.carry }
+      };
+    }
+    function restoreRun(r) {
+      try {
+        if (!r || !(r.dayT > 0)) return false;
+        const cp = v => JSON.parse(JSON.stringify(v));
+        dayT = r.dayT; spawnT = r.spawnT || 0; today = cp(r.today); cash = r.cash || 0; cashShow = cash;
+        board = cp(r.board); pots = cp(r.pots); warm = cp(r.warm); ablage = cp(r.ablage);
+        customers = cp(r.customers); Object.assign(helpers, cp(r.helpers || {}));
+        P.x = P.tx = r.P.x; P.y = P.ty = r.P.y; P.dir = r.P.dir || 1; P.carry = cp(r.P.carry || []); P.task = null; P.work = 0;
+        return true;
+      } catch (e) { resetDay(); return false; }
+    }
 
     function showShop() {
       phase = 'shop';
@@ -5810,7 +5834,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       render(); ov.hidden = false;
     }
 
-    function showIntro() {
+    function showIntro(resuming) {
       const away = Math.min(OFFLINE_CAP, Math.max(0, (Date.now() - (S.last || Date.now())) / 1000));
       const offline = away > 60 ? idleRatePerMin() * away / 60 : 0;
       if (offline > 0) { S.money += offline; S.total += offline; save(); }
@@ -5818,7 +5842,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         ? `<h2>☕ Willkommen zurück!</h2><p style="text-align:center">Deine Helfer haben ohne dich weiterverkauft:<br><b style="font-size:22px;color:#ffd84a">+${fmtEur(Math.round(offline * 10) / 10)}</b></p>`
         : `<h2>🍲 Suppenküche Aalen</h2>`) +
         `<p>Dein Stand auf dem Weihnachtsmarkt. So geht's:</p>
-        <ol><li><b>Kiste</b> antippen → Zutaten <b>schneiden</b> (Brett antippen = schneller). Zwischendurch geht auch die <b>Ablage</b> daneben.</li>
+        <ol><li><b>Kiste</b> antippen → Zutaten <b>schneiden</b>. Zwischendurch geht auch die <b>Ablage</b> daneben.</li>
         <li><b>Kochtopf</b> antippen → Zutaten hinein, es <b>kocht</b> (5 Portionen)</li>
         <li>Fertigen Kochtopf antippen → zum <b>Warmhaltetopf</b> rechts tragen</li>
         <li><b>Warmhaltetopf</b> antippen → <b>schöpfen</b></li>
@@ -5826,10 +5850,12 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         <li><b>Kasse</b> antippen → <b>kassieren</b></li></ol>
         <p>Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach einer Weile an – im Warmhaltetopf nicht.</p>
         <div class="sk-stats"><span>Tag</span><b>${S.day}</b><span>Kassenstand</span><b>${fmtEur(S.money)}</b><span>Bester Tag</span><b>${fmtEur(S.best)}</b></div>
-        <button class="sk-btn" data-a="next">▶ Markttag ${S.day} starten</button>
-        <button class="sk-btn sec" data-a="shop">🛒 Ausbauen & Helfer</button>`;
-      card.querySelector('[data-a=next]').onclick = startDay;
-      card.querySelector('[data-a=shop]').onclick = showShop;
+        ${resuming
+          ? `<button class="sk-btn" data-a="next">▶ Markttag ${S.day} fortsetzen</button>`
+          : `<button class="sk-btn" data-a="next">▶ Markttag ${S.day} starten</button>
+        <button class="sk-btn sec" data-a="shop">🛒 Ausbauen & Helfer</button>`}`;
+      card.querySelector('[data-a=next]').onclick = resuming ? resumeDay : startDay;
+      if (!resuming) card.querySelector('[data-a=shop]').onclick = showShop;
       ov.hidden = false;
     }
 
@@ -6144,7 +6170,10 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     window.addEventListener('pagehide', save);
 
     resetDay(); dayT = DAY_LEN;
-    showIntro();
+    // Wurde mitten in einem Markttag aufgehört? Dann dort weitermachen.
+    const resuming = restoreRun(S.run);
+    if (!resuming) S.run = null;
+    showIntro(resuming);
     raf = requestAnimationFrame(frame);
 
     return {
