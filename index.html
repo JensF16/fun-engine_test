@@ -5517,6 +5517,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       { cx: 214, cy: 127, spot: { x: 214, y: 204 } },
       { cx: 300, cy: 127, spot: { x: 300, y: 204 } }
     ];
+    const BIN = { x: 16, y: 282, w: 34, h: 30, spot: { x: 72, y: 297 } };              // Mülleimer links über der Kasse (nur für dich)
     const KASSE = { x: 16, y: 318, w: 82, h: 48, spot: { x: 128, y: 392 } };   // flacher und höher, damit der linke Thekenplatz frei bleibt
     const ABLAGE = { x: 110, y: 124, w: 50, h: 44, spot: { x: 135, y: 196 } };           // Ablage rechts neben dem Schneidebrett
     const WARM_TABLE = { x: 296, y: 218, w: 56, h: 196 };                                   // eigene Arbeitsfläche rechts hinter der Theke
@@ -5637,6 +5638,10 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           if (w.n <= 0) w.soup = null;
         }
         P.task = null;
+      } else if (task.type === 'bin') {
+        if (P.carry.length) { P.carry = []; pop('Entsorgt', BIN.x + BIN.w / 2, BIN.y - 8, '#fff'); }   // alles Getragene weg
+        else toast('Hände sind leer');
+        P.task = null;
       } else if (task.type === 'cash') {
         if (cash > 0) { collectCash(false); } else toast('Kasse ist leer');
         P.task = null;
@@ -5707,6 +5712,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       }
       // Ablage
       if (inRect(x, y, ABLAGE, 6)) { goTo({ type: 'ablage' }, ABLAGE.spot); return; }
+      // Mülleimer (vor der Kasse prüfen, die Tippbereiche grenzen aneinander)
+      if (inRect(x, y, BIN, 4)) { goTo({ type: 'bin' }, BIN.spot); return; }
       // Kasse
       if (inRect(x, y, KASSE, 8)) { goTo({ type: 'cash' }, KASSE.spot); return; }
       // sonst einfach dorthin laufen (innerhalb der Küche)
@@ -6077,7 +6084,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         <li><b>Warmhaltetopf</b> antippen → <b>schöpfen</b> (pro Antippen eine Schale)</li>
         <li><b>Gast</b> antippen → Suppe <b>servieren</b></li>
         <li><b>Kasse</b> antippen → <b>kassieren</b></li></ol>
-        <p>Vor dem Öffnen hast du 10 Sekunden Zeit zum Vorkochen. Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach 20 Sekunden an, im Warmhaltetopf nicht. Geld, das am Abend noch in der Kasse liegt, zählt nur zur Hälfte.</p>
+        <p>Vor dem Öffnen hast du 10 Sekunden Zeit zum Vorkochen. Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach 20 Sekunden an, im Warmhaltetopf nicht. Geld, das am Abend noch in der Kasse liegt, zählt nur zur Hälfte. Falsches kannst du im Mülleimer über der Kasse entsorgen.</p>
         <div class="sk-stats"><span>Tag</span><b>${S.day}</b><span>Kassenstand</span><b>${fmtEur(S.money)}</b><span>Bester Tag</span><b>${fmtEur(S.best)}</b></div>
         ${resuming
           ? `<button class="sk-btn" data-a="next">▶ Markttag ${S.day} fortsetzen</button>`
@@ -6232,6 +6239,12 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           txt('leer', W2.x, W2.y, 10, 'rgba(255,255,255,.8)');
         }
       }
+      // Mülleimer: grauer Eimer mit Deckel
+      ctx.fillStyle = 'rgba(0,0,0,.22)'; rr(BIN.x + 2, BIN.y + 4, BIN.w, BIN.h, 6); ctx.fill();
+      ctx.fillStyle = '#6d737d'; rr(BIN.x + 3, BIN.y + 6, BIN.w - 6, BIN.h - 6, 5); ctx.fill();
+      ctx.fillStyle = '#8d939d'; rr(BIN.x, BIN.y, BIN.w, 8, 4); ctx.fill();
+      ctx.fillStyle = '#5b6370'; rr(BIN.x + BIN.w / 2 - 5, BIN.y - 3, 10, 4, 2); ctx.fill();
+      emo('🗑️', BIN.x + BIN.w / 2, BIN.y + 19, 13);
       // Kasse
       ctx.fillStyle = '#2f3540'; rr(KASSE.x, KASSE.y, KASSE.w, KASSE.h, 8); ctx.fill();
       ctx.fillStyle = '#1b5e48'; rr(KASSE.x + 8, KASSE.y + 6, KASSE.w - 16, 18, 4); ctx.fill();
