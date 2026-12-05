@@ -5373,6 +5373,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
   const WW = 360, WH = 640;                    // Spielwelt (Hochformat)
   const DAY_LEN = 150;                         // Sekunden pro Markttag
+  const PREP_LEN = 10;                         // Vorbereitung am Morgen (ohne Gäste), zusätzlich zum Markttag
   const OFFLINE_CAP = 8 * 3600;
   const SAVE_KEY = 'fun-engine.soup.v1';
 
@@ -5518,7 +5519,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
     // ---------- Laufzeit-Zustand ----------
     let phase = 'intro';                // intro | day | summary | shop
-    let dayT = 0, spawnT = 0, today = { earned: 0, served: 0, missed: 0 };
+    let dayT = 0, prepT = 0, spawnT = 0, today = { earned: 0, served: 0, missed: 0 };
     const P = { x: 180, y: 300, tx: 180, ty: 300, dir: 1, walk: 0, carry: [], task: null, work: 0 };
     let board = { soup: null, prog: 0 };
     let pots = [0, 1].map(() => ({ st: 'empty', soup: null, t: 0, portions: 0, readyT: 0, clean: 0 }));
@@ -5530,7 +5531,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     let time = 0;
 
     function resetDay() {
-      dayT = DAY_LEN; spawnT = 1.5; today = { earned: 0, served: 0, missed: 0 };
+      dayT = DAY_LEN; prepT = PREP_LEN; spawnT = 1.5; today = { earned: 0, served: 0, missed: 0 };
       customers = []; pops = []; toasts = []; cash = 0;
       P.x = 180; P.y = 300; P.tx = 180; P.ty = 300; P.carry = []; P.task = null; P.work = 0;
       board = { soup: null, prog: 0 };
@@ -5733,9 +5734,15 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       }
 
       // Kundschaft
-      dayT -= dt;
-      spawnT -= dt;
-      if (dayT > 8 && spawnT <= 0) {
+      // Vorbereitung am Morgen: Uhr steht, noch keine Gäste (Figur, Töpfe und Helfer arbeiten normal)
+      if (prepT > 0) {
+        prepT -= dt;
+        if (prepT <= 0) { prepT = 0; pop('Geöffnet!', WW / 2, COUNTER_Y - 30, '#9ff3e6'); }
+      } else {
+        dayT -= dt;
+        spawnT -= dt;
+      }
+      if (prepT <= 0 && dayT > 8 && spawnT <= 0) {
         spawnT = spawnEvery() * (0.75 + Math.random() * 0.5);
         const free = SLOTS.findIndex((x, i) => !customers.some(c => c.slot === i && c.st !== 'gone'));
         if (free >= 0) {
@@ -5825,7 +5832,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     // ---------- Laufenden Markttag speichern / wiederherstellen ----------
     function snapshotRun() {
       return {
-        dayT, spawnT, today, cash, board, pots, warm, ablage, customers, helpers,
+        dayT, prepT, spawnT, today, cash, board, pots, warm, ablage, customers, helpers,
         P: { x: P.x, y: P.y, dir: P.dir, carry: P.carry }
       };
     }
@@ -5833,7 +5840,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       try {
         if (!r || !(r.dayT > 0)) return false;
         const cp = v => JSON.parse(JSON.stringify(v));
-        dayT = r.dayT; spawnT = r.spawnT || 0; today = cp(r.today); cash = r.cash || 0; cashShow = cash;
+        dayT = r.dayT; prepT = r.prepT || 0; spawnT = r.spawnT || 0; today = cp(r.today); cash = r.cash || 0; cashShow = cash;
         board = cp(r.board); pots = cp(r.pots); warm = cp(r.warm); ablage = cp(r.ablage);
         customers = cp(r.customers); Object.assign(helpers, cp(r.helpers || {}));
         P.x = P.tx = r.P.x; P.y = P.ty = r.P.y; P.dir = r.P.dir || 1; P.carry = cp(r.P.carry || []); P.task = null; P.work = 0;
@@ -5905,7 +5912,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         <li><b>Warmhaltetopf</b> antippen → <b>schöpfen</b></li>
         <li><b>Gast</b> antippen → Suppe <b>servieren</b></li>
         <li><b>Kasse</b> antippen → <b>kassieren</b></li></ol>
-        <p>Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach einer Weile an – im Warmhaltetopf nicht.</p>
+        <p>Vor dem Öffnen hast du 10 Sekunden Zeit zum Vorkochen. Schnell bedienen gibt Trinkgeld. Suppe im Kochtopf brennt nach einer Weile an – im Warmhaltetopf nicht.</p>
         <div class="sk-stats"><span>Tag</span><b>${S.day}</b><span>Kassenstand</span><b>${fmtEur(S.money)}</b><span>Bester Tag</span><b>${fmtEur(S.best)}</b></div>
         ${resuming
           ? `<button class="sk-btn" data-a="next">▶ Markttag ${S.day} fortsetzen</button>`
@@ -6171,10 +6178,16 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
     function drawHud() {
       ctx.fillStyle = 'rgba(15,22,34,.72)'; rr(70, 8, 220, 40, 12); ctx.fill();
-      const m = Math.max(0, Math.ceil(dayT)), timeStr = Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
-      txt('Tag ' + S.day + (phase === 'day' ? ' · ' + timeStr : ''), 120, 28, 14, '#fff');
+      const prep = phase === 'day' && prepT > 0;
+      const m = Math.max(0, Math.ceil(prep ? prepT : dayT)), timeStr = Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+      txt('Tag ' + S.day + (phase === 'day' ? (prep ? ' · Vorb. ' : ' · ') + timeStr : ''), prep ? 132 : 120, 28, 14, '#fff');
       txt('💶 ' + fmtEur(Math.round(S.money * 10) / 10), 238, 28, 14, '#ffd84a');
-      if (phase === 'day') bar(80, 43, 200, 4, dayT / DAY_LEN, dayT < 20 ? '#ff7a5c' : '#2fd4c2');
+      if (prep) bar(80, 43, 200, 4, 1 - prepT / PREP_LEN, '#ffd84a');
+      else if (phase === 'day') bar(80, 43, 200, 4, dayT / DAY_LEN, dayT < 20 ? '#ff7a5c' : '#2fd4c2');
+      if (prep) {                                            // Hinweis über der Theke
+        ctx.fillStyle = 'rgba(10,16,28,.7)'; rr(WW / 2 - 110, COUNTER_Y - 44, 220, 26, 13); ctx.fill();
+        txt('Vorbereitung: noch keine Gäste', WW / 2, COUNTER_Y - 31, 12, '#ffd84a');
+      }
       // Tagesumsatz unten
       ctx.fillStyle = 'rgba(15,22,34,.72)'; rr(WW / 2 - 90, WH - 38, 180, 28, 10); ctx.fill();
       txt('Heute: ' + fmtEur(Math.round(today.earned * 10) / 10) + ' · ' + today.served + ' Gäste', WW / 2, WH - 24, 12, '#fff');
