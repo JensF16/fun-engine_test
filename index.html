@@ -5501,7 +5501,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     const WARM_TABLE = { x: 296, y: 218, w: 56, h: 196 };                                   // eigene Arbeitsfläche rechts hinter der Theke
     const WARM = [250, 314, 378].map(y => ({ x: 324, y, spot: { x: 274, y } }));           // Warmhaltetöpfe untereinander
     const COUNTER_Y = 430;
-    const SLOTS = [150, 205, 260, 315];
+    const SLOTS = [45, 99, 153, 207, 261, 315];                // 6 Plätze an der Theke, Abstand 54 (Tippbereich ±26)
+    const fromLeft = slot => slot < SLOTS.length / 2;         // linke Hälfte kommt und geht nach links
     const CUST_Y = 548;
 
     // ---------- Laufzeit-Zustand ----------
@@ -5728,7 +5729,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         const free = SLOTS.findIndex((x, i) => !customers.some(c => c.slot === i && c.st !== 'gone'));
         if (free >= 0) {
           const soups = unlockedSoups();
-          customers.push({ id: Math.random(), slot: free, x: free < 2 ? -30 : WW + 30, tx: SLOTS[free], soup: soups[Math.floor(Math.random() * soups.length)],
+          customers.push({ id: Math.random(), slot: free, x: fromLeft(free) ? -30 : WW + 30, tx: SLOTS[free], soup: soups[Math.floor(Math.random() * soups.length)],
             pat: patience(), maxPat: patience(), st: 'come', look: Math.floor(Math.random() * 6), leaveT: 0 });
         }
       }
@@ -5739,7 +5740,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
           if (c.pat <= 0) { c.st = 'angry'; c.leaveT = 0; today.missed++; pop('😠', c.x, CUST_Y - 56, '#fff'); }
         } else if (c.st === 'happy' || c.st === 'angry') {
           c.leaveT += dt;
-          if (c.leaveT > 0.6) { c.x += (c.slot < 2 ? -1 : 1) * 110 * dt; if (c.x < -40 || c.x > WW + 40) c.st = 'gone'; }
+          if (c.leaveT > 0.6) { c.x += (fromLeft(c.slot) ? -1 : 1) * 110 * dt; if (c.x < -40 || c.x > WW + 40) c.st = 'gone'; }
         }
       }
       customers = customers.filter(c => c.st !== 'gone');
