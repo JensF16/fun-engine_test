@@ -5437,13 +5437,22 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     font-size:22px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
   .sk-tx{flex:1;min-width:0}.sk-tx b{display:block;font-size:14px}.sk-tx small{display:block;font-size:12px;opacity:.8}
   .sk-pr{flex:none;font-weight:700;color:#ffd84a;font-size:14px;text-align:right}
-  .sk-money{text-align:center;font-size:18px;font-weight:800;margin-bottom:4px}`;
+  .sk-money{text-align:center;font-size:18px;font-weight:800;margin-bottom:4px}
+  .sk-dev{position:absolute;left:8px;bottom:8px;z-index:4;padding:6px 10px;border:0;border-radius:10px;background:#c62828;color:#fff;
+    font:700 13px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+  .sk-step{display:flex;align-items:center;gap:6px;flex:none}
+  .sk-step button{width:30px;height:30px;border:0;border-radius:8px;background:rgba(255,255,255,.2);color:#fff;font:700 17px system-ui,sans-serif;cursor:pointer}
+  .sk-step button:disabled{opacity:.3;cursor:default}
+  .sk-step b{min-width:22px;text-align:center;color:#ffd84a}`;
 
   function mount(container, opts) {
     opts = opts || {};
     const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
     const root = document.createElement('div'); root.className = 'sk-root';
-    root.innerHTML = '<canvas></canvas><div class="sk-ov" hidden><div class="sk-card"></div></div>';
+    // DEV-Modus (index.html?dev): alles frei einstellbar, nichts wird gespeichert oder in Ranglisten eingetragen
+    const DEV = !!opts.dev;
+    root.innerHTML = '<canvas></canvas><div class="sk-ov" hidden><div class="sk-card"></div></div>' +
+      (DEV ? '<button class="sk-dev" type="button">DEV ⏩ 1×</button>' : '');
     container.appendChild(root);
     const cv = root.querySelector('canvas'), ctx = cv.getContext('2d');
     const ov = root.querySelector('.sk-ov'), card = root.querySelector('.sk-card');
@@ -5451,8 +5460,10 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     // ---------- Speicherstand ----------
     const fresh = () => ({ money: 0, day: 1, lv: {}, best: 0, total: 0, served: 0, last: Date.now() });
     let S;
-    try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || {}); } catch (e) { S = fresh(); }
+    if (DEV) S = fresh();                                      // DEV: Spielstand nur im Arbeitsspeicher
+    else try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || {}); } catch (e) { S = fresh(); }
     const save = () => {
+      if (DEV) return;                                          // DEV: nie speichern
       S.last = Date.now();
       if (phase === 'day') S.run = snapshotRun();          // laufenden Markttag mitspeichern
       try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {}
@@ -5832,6 +5843,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
     function showShop() {
       phase = 'shop';
+      if (DEV) return showDevShop();
       const render = () => {
         card.innerHTML = `<h2>🛒 Ausbauen</h2><div class="sk-money">💶 ${fmtEur(S.money)}</div>
           <p style="text-align:center;font-size:12px;margin-top:0">Mit allen drei Helfern läuft der Stand auch, wenn du nicht spielst.</p>
@@ -5852,13 +5864,40 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       render(); ov.hidden = false;
     }
 
+    // DEV: Ausbaustufen und Markttag frei einstellen (ohne Kosten)
+    function showDevShop() {
+      const stepper = (val, min, max, key) =>
+        `<div class="sk-step"><button data-k="${key}" data-d="-1" ${val <= min ? 'disabled' : ''}>−</button><b>${val}</b><button data-k="${key}" data-d="1" ${val >= max ? 'disabled' : ''}>+</button></div>`;
+      const render = () => {
+        card.innerHTML = `<h2>🛠 DEV: Ausbauten</h2>
+          <p style="text-align:center;font-size:12px;margin-top:0">Nur zum Testen. Wird nicht gespeichert und nicht in die Rangliste eingetragen.</p>
+          <div class="sk-shop"><div class="sk-it"><div class="sk-ic">📅</div><div class="sk-tx"><b>Markttag</b><small>beeinflusst den Gästeandrang bis Tag 9</small></div>${stepper(S.day, 1, 99, 'day')}</div></div>
+          <button class="sk-btn" data-a="next">▶ Tag ${S.day} starten</button>`;
+        const list = card.querySelector('.sk-shop');
+        UPGRADES.forEach(u => {
+          const l = lv(u.id), el = document.createElement('div');
+          el.className = 'sk-it';
+          el.innerHTML = `<div class="sk-ic">${u.icon}</div><div class="sk-tx"><b>${u.name}</b><small>${l ? u.desc(l) : 'nicht gekauft'}</small></div>${stepper(l, 0, u.max, u.id)}`;
+          list.appendChild(el);
+        });
+        list.querySelectorAll('.sk-step button').forEach(b => b.onclick = () => {
+          const k = b.dataset.k, d = +b.dataset.d;
+          if (k === 'day') S.day = Math.max(1, Math.min(99, S.day + d));
+          else S.lv[k] = Math.max(0, lv(k) + d);
+          render();
+        });
+        card.querySelector('[data-a=next]').onclick = startDay;
+      };
+      render(); ov.hidden = false;
+    }
+
     function showIntro(resuming) {
       const away = Math.min(OFFLINE_CAP, Math.max(0, (Date.now() - (S.last || Date.now())) / 1000));
       const offline = away > 60 ? idleRatePerMin() * away / 60 : 0;
       if (offline > 0) { S.money += offline; S.total += offline; save(); }
       card.innerHTML = (offline > 0
         ? `<h2>☕ Willkommen zurück!</h2><p style="text-align:center">Deine Helfer haben ohne dich weiterverkauft:<br><b style="font-size:22px;color:#ffd84a">+${fmtEur(Math.round(offline * 10) / 10)}</b></p>`
-        : `<h2>🍲 Suppenküche Aalen</h2>`) +
+        : `<h2>🍲 Suppenküche Aalen${DEV ? ' · DEV' : ''}</h2>`) +
         `<p>Dein Stand auf dem Weihnachtsmarkt. So geht's:</p>
         <ol><li><b>Kiste</b> antippen → Zutaten <b>schneiden</b>. Zwischendurch geht auch die <b>Ablage</b> daneben.</li>
         <li><b>Kochtopf</b> antippen → Zutaten hinein, es <b>kocht</b> (3 Portionen, mit Ausbau mehr)</li>
@@ -5871,7 +5910,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         ${resuming
           ? `<button class="sk-btn" data-a="next">▶ Markttag ${S.day} fortsetzen</button>`
           : `<button class="sk-btn" data-a="next">▶ Markttag ${S.day} starten</button>
-        <button class="sk-btn sec" data-a="shop">🛒 Ausbauen & Helfer</button>`}`;
+        <button class="sk-btn sec" data-a="shop">${DEV ? '🛠 DEV: Ausbauten & Markttag' : '🛒 Ausbauen & Helfer'}</button>`}`;
       card.querySelector('[data-a=next]').onclick = resuming ? resumeDay : startDay;
       if (!resuming) card.querySelector('[data-a=shop]').onclick = showShop;
       ov.hidden = false;
@@ -6177,10 +6216,18 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
     // ---------- Schleife ----------
     let paused = false, alive = true, last = performance.now(), raf = 0, saveT = 0;
+    let timeScale = 1;                                         // DEV-Zeitraffer: 1×, 2×, 4×
+    if (DEV) {
+      const tb = root.querySelector('.sk-dev');
+      tb.addEventListener('click', () => { timeScale = timeScale >= 4 ? 1 : timeScale * 2; tb.textContent = 'DEV ⏩ ' + timeScale + '×'; });
+    }
     function frame(now) {
       if (!alive) return;
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
-      if (!paused) { update(dt); saveT += dt; if (saveT > 5) { saveT = 0; save(); } }
+      if (!paused) {
+        for (let k = 0; k < timeScale; k++) update(dt);        // mehrere kleine Schritte statt eines großen
+        saveT += dt; if (saveT > 5) { saveT = 0; save(); }
+      }
       draw();
       raf = requestAnimationFrame(frame);
     }
@@ -6659,6 +6706,9 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   // Gilt für alle drei Spiele, auch für Snake. Leer = Ranglisten nur auf dem Gerät.
   const SCORE_API = 'https://script.google.com/macros/s/AKfycbz4fTPw57Z2ld_hiMpkEOb-p8AMMCSO2sEjzenhX9UOXzMIHsWgzgBNC-UY408ny9Pj/exec';
 
+  // DEV-Modus zum Testen: index.html?dev (z. B. index.html?dev#suppe). Ergebnisse werden nirgends eingetragen.
+  const DEV = new URLSearchParams(location.search).has('dev');
+
   const GAMES = [
     { id: 'snake',     name: 'Snake',       desc: 'Äpfel fressen, Schlange wachsen lassen', frame: true },
     { id: 'runner',    name: 'Aalen läuft', desc: 'Laufen, springen, Edelsteine sammeln',   mod: () => window.AalenLaeuft },
@@ -6674,6 +6724,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   };
   const $ = id => document.getElementById(id);
   const menu = $('menu'), stage = $('stage'), bar = $('bar'), back = $('back');
+  if (DEV) menu.querySelector('h1').insertAdjacentHTML('afterend',
+    '<div style="margin:-6px 0 6px;padding:4px 12px;border-radius:999px;background:#c62828;font:700 13px system-ui,sans-serif">DEV-MODUS · keine Ranglisten</div>');
   const nameDlg = $('name-dlg'), nameInput = $('name-input'), nameMsg = $('name-msg');
   const lbDlg = $('lb-dlg'), toast = $('toast');
 
@@ -6718,6 +6770,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   flushOutbox();
 
   async function onGameOver(gameId, score) {
+    if (DEV) { showToast('DEV-Modus: nicht in die Rangliste eingetragen'); return; }
     if (!score || score <= 0 || !playerName) return;
     submitScore(gameId, playerName, score);
     showToast(score + ' Punkte für ' + playerName + ' eingetragen');
@@ -6797,7 +6850,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
       for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
       snakeHtml = new TextDecoder('utf-8').decode(u)
         // Snake nutzt dieselbe Ranglisten-Adresse wie oben eingetragen
-        .replace(/const SCORE_API = '[^']*';/, 'const SCORE_API = ' + JSON.stringify(SCORE_API) + ';');
+        .replace(/const SCORE_API = '[^']*';/, 'const SCORE_API = ' + JSON.stringify(DEV ? '' : SCORE_API) + ';');   // DEV: Snake sendet nichts
     }
     return snakeHtml;
   }
@@ -6874,7 +6927,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     $('rank').style.display = (g.frame || g.noRank) ? 'none' : '';
     back.classList.toggle('snake', !!g.frame);
     currentId = id;
-    current = g.frame ? mountSnake(stage) : g.mod().mount(stage, { onGameOver: score => onGameOver(id, score), playerName });
+    current = g.frame ? mountSnake(stage) : g.mod().mount(stage, { onGameOver: score => onGameOver(id, score), playerName, dev: DEV });
     if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
   }
   function stop() {
