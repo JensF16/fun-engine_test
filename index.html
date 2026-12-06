@@ -5382,8 +5382,8 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   // ---------- Suppen ----------
   const SOUPS = {
     kuerbis: { name: 'Kürbissuppe', icon: '🎃', price: 4,  cut: 3.2, cook: 10.5, color: '#f08a24', lock: 0 },
-    linsen:  { name: 'Linsensuppe', icon: '🫘', price: 5.5, cut: 3.8, cook: 14,   color: '#8a5a2b', lock: 1 },
-    gulasch: { name: 'Gulasch',     icon: '🥩', price: 7.5, cut: 4.5, cook: 17.5, color: '#a8321e', lock: 2 }
+    linsen:  { name: 'Linsensuppe', icon: '🫘', price: 5.5, cut: 3.8, cook: 13,   color: '#8a5a2b', lock: 1 },
+    gulasch: { name: 'Gulasch',     icon: '🥩', price: 7.5, cut: 4.5, cook: 16,   color: '#a8321e', lock: 2 }
   };
   const SOUP_IDS = Object.keys(SOUPS);
 
@@ -5392,7 +5392,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   // needs: welches Upgrade die Platte freischaltet (null = von Anfang an da)
   const PLATES = [{ needs: null }, { needs: 'stove2' }];
   const POT_PORTIONS = [3, 4, 5];               // Portionen je Topfstufe
-  const POT_COOK = [1, 1.15, 1.3];               // größerer Topf kocht etwas länger
+  const POT_COOK = [1, 1.1, 1.2];                 // größerer Topf kocht etwas länger
   const POT_UPGRADES = PLATES.map((pl, i) => ({
     id: 'pot' + i, icon: '🍲', name: 'Größerer Kochtopf (Platte ' + (i + 1) + ')', max: 2, cost: [400, 600],
     needs: pl.needs, desc: l => 'Ergibt ' + POT_PORTIONS[l] + ' Portionen'
@@ -5500,7 +5500,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
         potPortionsPerMin += potSize(i) * 60 / (avgCook + 6);
         avgPot += potSize(i) / potCount();
       }
-      // Kochhelfer: pro Ladung schneiden (1,4×), 4 Aktionen mit je 2 s Pause und rund 5 s Laufwege
+      // Kochhelfer: pro Ladung schneiden (1,4×), 4 Aktionen mit je 1 s Pause und rund 5 s Laufwege
       const avgCut = soups.reduce((s, id) => s + cutTime(id) * 1.4, 0) / soups.length;
       const cookHelperPerMin = avgPot * 60 / (avgCut + 4 * HELPER_WAIT + 5);
       // Servierhelfer: pro Gast schöpfen und bringen, 2 Pausen und rund 3 s Laufwege
@@ -5537,10 +5537,10 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     let ablage = [];
     let cash = 0, cashShow = 0;
     let customers = [], pops = [], toasts = [];
-    // Koch- und Servierhelfer sind eigene Figuren: laufen (Grundtempo), arbeiten, warten 2 s nach jeder Aktion
-    const HELPER_SPEED = 115, HELPER_WAIT = 2;
+    // Koch- und Servierhelfer sind eigene Figuren: laufen (Grundtempo), arbeiten, warten 1 s nach jeder Aktion
+    const HELPER_SPEED = 115, HELPER_WAIT = 1;
     const HELPER_HOME = { cut: { x: 236, y: 250 }, serve: { x: 250, y: 380 } };
-    const freshHelper = home => ({ x: home.x, y: home.y, tx: home.x, ty: home.y, dir: -1, walk: 0, task: null, carry: null, wait: HELPER_WAIT, work: 0 });   // auch zu Tagesbeginn erst 2 s warten
+    const freshHelper = home => ({ x: home.x, y: home.y, tx: home.x, ty: home.y, dir: -1, walk: 0, task: null, carry: null, wait: HELPER_WAIT, work: 0 });   // auch zu Tagesbeginn erst 1 s warten
     const helpers = { cut: freshHelper(HELPER_HOME.cut), serve: freshHelper(HELPER_HOME.serve), cash: { t: 0 } };
     function resetHelpers() {
       Object.assign(helpers.cut, freshHelper(HELPER_HOME.cut));
