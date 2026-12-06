@@ -21,6 +21,8 @@
   .game-btn b { display: block; font-size: 20px; }
   .game-btn:disabled { opacity: .4; cursor: default; filter: grayscale(1); box-shadow: none; transform: none; }
   .game-btn span { font-size: 13px; color: #e8d7ff; }
+  .game-btn.ext { opacity: .7; filter: grayscale(.6); }   /* eigenständig veröffentlichtes Spiel: führt auf die eigene Seite */
+  .game-btn.ext span { color: #ffd84a; }
 
   /* Bedienknöpfe als Schicht direkt über dem Spiel: ✕ links oben, 🏆 rechts oben */
   #bar { display: none; }
@@ -5818,7 +5820,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
     { id: 'blockfall', name: 'Blockfall',   desc: 'Blöcke stapeln, Reihen füllen',          mod: () => window.Blockfall, disabled: true },   // vorerst nicht spielbar
     { id: 'chess',     name: 'Schach',      desc: 'Gegen den Computer, drei Stufen',        mod: () => window.Chess, sum: true },
     { id: 'fuchsbau',  name: 'Fuchsbau',    desc: 'Idle: der Fuchs und seine Helfer sammeln Vorräte', mod: () => window.Fuchsbau, noRank: true, disabled: true },   // vorerst nicht spielbar
-    { id: 'suppe',     name: 'Suppenküche Aalen', note: 'Separat veröffentlicht', disabled: true },   // eigenes Spiel: jensf16.github.io/Suppenkueche/
+    { id: 'suppe',     name: 'Suppenküche Aalen', note: 'Separat veröffentlicht – hier weiter ›', link: 'https://jensf16.github.io/Suppenkueche/' },   // eigenes Spiel, gleicher Speicher → Spielstand kommt mit
   ];
 
   const store = {
@@ -5981,7 +5983,7 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   // ---------- Namensabfrage nach der Spielauswahl ----------
   function askName(id) {
     const g = GAMES.find(x => x.id === id);
-    if (!g || g.disabled) return;
+    if (!g || g.disabled || g.link) return;
     pendingGame = id;
     $('name-sub').textContent = g.name;
     nameInput.value = playerName;
@@ -6007,12 +6009,13 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
   });
 
   // ---------- Menü ----------
-  // spielbare Spiele zuerst, ausgegraute („Bald verfügbar“) nach unten
-  GAMES.filter(g => !g.disabled).concat(GAMES.filter(g => g.disabled)).forEach(g => {
+  // Reihenfolge: spielbare Spiele, ausgegraute, zuletzt separat veröffentlichte (Link)
+  GAMES.filter(g => !g.disabled && !g.link).concat(GAMES.filter(g => g.disabled), GAMES.filter(g => g.link)).forEach(g => {
     const b = document.createElement('button');
     b.className = 'game-btn';
-    b.innerHTML = '<b>' + g.name + '</b><span>' + (g.disabled ? (g.note || 'Bald verfügbar') : g.desc) + '</span>';
+    b.innerHTML = '<b>' + g.name + '</b><span>' + (g.disabled || g.link ? (g.note || 'Bald verfügbar') : g.desc) + '</span>';
     if (g.disabled) b.disabled = true;
+    else if (g.link) { b.classList.add('ext'); b.addEventListener('click', () => { location.href = g.link; }); }   // gleiches Fenster: Spielstand bleibt erreichbar
     else b.addEventListener('click', () => askName(g.id));
     menu.appendChild(b);
   });
@@ -6049,7 +6052,9 @@ ZSgpOyB9KTsKCnJlc2l6ZSgpOwp9Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K
 
   // Direkt-Links für eigene QR-Codes: …/#snake, …/#runner, …/#blockfall
   const h = location.hash.slice(1);
-  if (GAMES.some(g => g.id === h && !g.disabled)) askName(h);
+  const ext = GAMES.find(g => g.id === h && g.link);
+  if (ext) location.replace(ext.link);   // alte Links/QR-Codes mit #suppe führen auf die eigene Seite
+  else if (GAMES.some(g => g.id === h && !g.disabled)) askName(h);
 })();
 </script>
 </body>
